@@ -589,17 +589,20 @@ export function NeighborhoodMap({
         {showShelters && (
           <g className="pointer-events-none">
             {WARM_SHELTERS.map((s) => (
-              <g key={s.label} transform={`translate(${toX(s.coords[0]) + 18}, ${toY(s.coords[1]) - 18})`} filter="url(#softShadow)">
-                <rect x="-10" y="-10" width="20" height="20" rx="6" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="2" />
+              <g key={s.label} transform={`translate(${toX(s.coords[0]) + 22}, ${toY(s.coords[1]) - 22})`} filter="url(#softShadow)">
+                <rect x="-11" y="-11" width="22" height="22" rx="7" fill="#D97706" stroke="#FFFFFF" strokeWidth="2" />
                 <path
-                  d="M-4 2.5 0 -2l4 4.5M-3 2.5v3h6v-3"
+                  d="M-4.5 2.5 0 -2.5l4.5 5M-3.5 2.5v3h7v-3"
                   fill="none"
                   stroke="#FFFFFF"
-                  strokeWidth="1.5"
+                  strokeWidth="1.6"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                <title>{`${s.label} — ${s.detail}`}</title>
+                <rect x="-24" y="-26" width="48" height="13" rx="6.5" fill={nightMode ? "#0F172A" : "#FFFFFF"} stroke="#D97706" strokeWidth="0.9" />
+                <text y="-17" textAnchor="middle" fill="#D97706" className="text-[7px] font-mono font-bold tracking-wider">
+                  WARM
+                </text>
               </g>
             ))}
           </g>

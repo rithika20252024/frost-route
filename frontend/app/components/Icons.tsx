@@ -211,3 +211,12 @@ export function ShieldIcon({ className = "w-3.5 h-3.5" }: IconProps) {
     </svg>
   );
 }
+
+export function ChartIcon({ className = "w-3.5 h-3.5" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M4 20h16" />
+      <path d="M7 16v-5M12 16V7M17 16v-3" />
+    </svg>
+  );
+}

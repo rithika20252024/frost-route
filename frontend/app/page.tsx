@@ -7,6 +7,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { InsightsModal, type AnalyticsData } from "./components/InsightsModal";
 import {
   AlertTriangleIcon,
+  ChartIcon,
   CheckIcon,
   ClockIcon,
   HazardGlyph,
@@ -289,6 +290,16 @@ export default function Home() {
       // Ignore storage errors
     }
     showToast("Saved trip shortcut");
+  };
+
+  const removeSavedTrip = (id: string) => {
+    const next = savedTrips.filter((t) => t.id !== id);
+    setSavedTrips(next);
+    try {
+      localStorage.setItem("frostroute:savedTrips", JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const selectProfile = (next: WalkProfile) => {
@@ -658,13 +669,15 @@ export default function Home() {
 
               <button
                 onClick={openInsights}
-                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
                   nightMode
                     ? "bg-slate-800 border-slate-700 text-slate-100 hover:border-cyan-400/50"
                     : "bg-white/90 border-slate-200 text-slate-800 hover:border-[#0B6E7F]/50"
                 }`}
+                title="Corridor analytics & 311 CSV export"
               >
-                Insights
+                <ChartIcon className="w-3.5 h-3.5 text-[#0B6E7F]" />
+                <span className="hidden xl:inline">Insights</span>
               </button>
 
               <button
@@ -790,21 +803,34 @@ export default function Home() {
               {savedTrips.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {savedTrips.map((t) => (
-                    <button
+                    <span
                       key={t.id}
-                      onClick={() => {
-                        setStartIdx(t.startIdx);
-                        setEndIdx(t.endIdx);
-                        selectProfile(t.profile);
-                      }}
-                      className={`px-2 py-0.5 rounded-full border text-[10px] font-mono transition ${
+                      className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full border text-[10px] font-mono transition ${
                         nightMode
-                          ? "bg-slate-800/80 border-slate-700 text-slate-300 hover:border-cyan-400"
-                          : "bg-slate-50 border-slate-200 text-slate-600 hover:border-[#0B6E7F] hover:text-[#0B6E7F]"
+                          ? "bg-slate-800/80 border-slate-700 text-slate-300"
+                          : "bg-slate-50 border-slate-200 text-slate-600"
                       }`}
                     >
-                      {t.label}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStartIdx(t.startIdx);
+                          setEndIdx(t.endIdx);
+                          selectProfile(t.profile);
+                        }}
+                        className="hover:text-[#0B6E7F] transition"
+                      >
+                        {t.label}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeSavedTrip(t.id)}
+                        aria-label={`Remove saved trip ${t.label}`}
+                        className="w-3.5 h-3.5 rounded-full inline-flex items-center justify-center opacity-55 hover:opacity-100 hover:bg-slate-500/20 transition"
+                      >
+                        ×
+                      </button>
+                    </span>
                   ))}
                 </div>
               )}
@@ -1315,7 +1341,7 @@ export default function Home() {
             </div>
           )}
 
-          {!selectedCell && (
+          {!selectedCell && !inspectorOpen && !insightsOpen && (
             <div className="pointer-events-auto">
               <WalkAssistantDock
                 open={assistantOpen}
