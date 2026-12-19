@@ -188,8 +188,9 @@ def _response(status: int, body: dict | list):
 
 
 def lambda_handler(event, context=None):
-    method = event.get("httpMethod", "GET")
-    path = event.get("path", "/")
+    http_ctx = event.get("requestContext", {}).get("http", {})
+    method = event.get("httpMethod") or http_ctx.get("method", "GET")
+    path = event.get("path") or event.get("rawPath", "/")
 
     if method == "OPTIONS":
         return _response(200, {"ok": True})
