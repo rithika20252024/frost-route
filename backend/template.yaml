@@ -74,6 +74,24 @@ Resources:
             RestApiId: !Ref FrostRouteApi
             Path: /route
             Method: post
+        AskAssistant:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /ask
+            Method: post
+        ResetDemo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /demo/reset
+            Method: post
+        DemoScenario:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /demo/scenario
+            Method: post
 
 Outputs:
   ApiUrl:

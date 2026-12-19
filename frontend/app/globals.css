@@ -1,26 +1,85 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #f2f0ea;
+  --surface: #faf9f6;
+  --surface-elevated: #ffffff;
+  --ink: #141c24;
+  --ink-muted: #52606d;
+  --ink-subtle: #7b8794;
+  --rule: #d9d6cc;
+  --rule-strong: #c2beb2;
+
+  /* Semantic transit & hazard tokens */
+  --route-safe: #0f5e6b;
+  --route-safe-soft: #e4f1f3;
+  --route-fast: #c2412d;
+  --route-fast-soft: #f9ebe8;
+
+  --hazard-ice: #1d4e89;
+  --hazard-snow: #a8640a;
+  --hazard-unlit: #3f3d56;
+  --hazard-slush: #2d6a6a;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+/* Subtle architectural dot/line scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-subtle);
+}
+
+/* Route dash animation for fastest/caution path */
+@keyframes route-march {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.animate-route-march {
+  animation: route-march 1.8s linear infinite;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-ring 2.2s ease-out infinite;
 }

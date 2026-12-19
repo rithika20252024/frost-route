@@ -1,149 +1,309 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AwsInspector, type ApiTraceEntry } from "./components/AwsInspector";
+import { DecayCurve } from "./components/DecayCurve";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ClockIcon,
+  HazardGlyph,
+  LampIcon,
+  LayersIcon,
+  PlusIcon,
+  RadarIcon,
+  RefreshIcon,
+  ShareIcon,
+  SnowflakeBrandIcon,
+  SwapIcon,
+  WalkIcon,
+} from "./components/Icons";
+import { NeighborhoodMap } from "./components/NeighborhoodMap";
+import { ReportDrawer } from "./components/ReportDrawer";
+import { WalkAssistantDock } from "./components/WalkAssistantDock";
+import {
+  HAZARD_META,
+  PLACES,
+  WALK_PROFILES,
+  formatAge,
+  formatDuration,
+  formatOffsetLabel,
+  getPlaceName,
+  type Hazard,
+  type HazardType,
+  type RouteComparison,
+  type RouteInfo,
+  type WalkProfile,
+} from "./components/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
-type HazardType = "black_ice" | "unshoveled" | "unlit" | "slush";
+type FeedFilter = "active" | "cleared" | "all";
+type ScenarioId = "market_rush" | "black_ice_storm" | "after_dark_outage" | "all_cleared";
 
-interface Hazard {
-  id: string;
-  type: HazardType;
-  label: string;
-  x: number;
-  y: number;
-  confirmations: number;
-  cleared: boolean;
-  confidence: number;
-  updatedAt: number;
-}
-
-interface RouteInfo {
-  path: [number, number][];
-  steps: number;
-  hazardsEncountered: number;
-  safetyScore: number;
-}
-
-const HAZARD_META: Record<HazardType, { label: string; icon: string; badge: string; dot: string }> = {
-  black_ice: {
-    label: "Black Ice",
-    icon: "🧊",
-    badge: "bg-sky-50 text-sky-700 border-sky-200",
-    dot: "bg-sky-500",
-  },
-  unshoveled: {
-    label: "Snowy Sidewalk",
-    icon: "❄️",
-    badge: "bg-amber-50 text-amber-700 border-amber-200",
-    dot: "bg-amber-500",
-  },
-  unlit: {
-    label: "Dark Street",
-    icon: "🌑",
-    badge: "bg-purple-50 text-purple-700 border-purple-200",
-    dot: "bg-purple-500",
-  },
-  slush: {
-    label: "Slushy Crossing",
-    icon: "💧",
-    badge: "bg-teal-50 text-teal-700 border-teal-200",
-    dot: "bg-teal-500",
-  },
-};
-
-const LANDMARKS: Record<string, string> = {
-  "0,0": "Holiday Market",
-  "4,4": "Central Station",
-  "0,4": "Winter Park",
-  "4,0": "Oakridge Clinic",
-  "2,2": "Town Square",
-};
-
-const PLACES: { label: string; coords: [number, number] }[] = [
-  { label: "Holiday Market", coords: [0, 0] },
-  { label: "Winter Park", coords: [0, 4] },
-  { label: "Oakridge Clinic", coords: [4, 0] },
-  { label: "Town Square", coords: [2, 2] },
-  { label: "Central Station", coords: [4, 4] },
+const SCENARIOS: { id: ScenarioId; label: string }[] = [
+  { id: "market_rush", label: "Market Rush" },
+  { id: "black_ice_storm", label: "Ice Storm" },
+  { id: "after_dark_outage", label: "Lights Out" },
+  { id: "all_cleared", label: "All Cleared" },
 ];
 
-const STREETS_X = ["1st Ave", "2nd Ave", "Oak St", "Elm St", "Parkside"];
-const STREETS_Y = ["North", "Pine", "Maple", "Cedar", "South"];
+const RADIUS_OPTIONS: (number | null)[] = [null, 360, 600, 900];
 
-const getPlaceName = (x: number, y: number) =>
-  LANDMARKS[`${x},${y}`] || `${STREETS_Y[y]} & ${STREETS_X[x]}`;
+const GRID_ORIGIN_LAT = 43.656;
+const GRID_ORIGIN_LON = -79.386;
+const STEP_LAT = -0.0022;
+const STEP_LON = 0.0028;
+const gridToLatLon = (x: number, y: number): [number, number] => [
+  Number((GRID_ORIGIN_LAT + y * STEP_LAT).toFixed(5)),
+  Number((GRID_ORIGIN_LON + x * STEP_LON).toFixed(5)),
+];
 
 export default function Home() {
   const [hazards, setHazards] = useState<Hazard[]>([]);
   const [fastest, setFastest] = useState<RouteInfo | null>(null);
   const [safest, setSafest] = useState<RouteInfo | null>(null);
+  const [comparison, setComparison] = useState<RouteComparison | null>(null);
+
   const [startIdx, setStartIdx] = useState(0);
   const [endIdx, setEndIdx] = useState(4);
+  const [profile, setProfile] = useState<WalkProfile>("standard");
+  const [offsetSec, setOffsetSec] = useState(0);
+  const [radiusM, setRadiusM] = useState<number | null>(null);
+  const [scenario, setScenario] = useState<ScenarioId>("market_rush");
+
+  const [showFastest, setShowFastest] = useState(true);
+  const [showSafest, setShowSafest] = useState(true);
+  const [showDirections, setShowDirections] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [traces, setTraces] = useState<ApiTraceEntry[]>([]);
+
   const [selectedCell, setSelectedCell] = useState<[number, number] | null>(null);
   const [hazardType, setHazardType] = useState<HazardType>("black_ice");
   const [hazardLabel, setHazardLabel] = useState("");
+  const [hoveredHazardId, setHoveredHazardId] = useState<string | null>(null);
+  const [feedFilter, setFeedFilter] = useState<FeedFilter>("active");
+
   const [loading, setLoading] = useState(false);
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [storageMode, setStorageMode] = useState<"dynamodb" | "local_memory" | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [assistantReply, setAssistantReply] = useState<{ answer: string; poweredBy: string } | null>(null);
   const [asking, setAsking] = useState(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  const tracedFetch = useCallback(async (path: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    const t0 = performance.now();
+    const res = await fetch(`${API_URL}${path}`, init);
+    const ms = Math.max(1, Math.round(performance.now() - t0));
+    const entry: ApiTraceEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      method,
+      path,
+      status: res.status,
+      ms,
+      at: new Date().toLocaleTimeString([], { hour12: false }),
+    };
+    setTraces((prev) => [entry, ...prev].slice(0, 18));
+    return res;
+  }, []);
 
   const fetchAll = useCallback(async () => {
     try {
       const start = PLACES[startIdx].coords;
       const end = PLACES[endIdx].coords;
+      const [nearLat, nearLon] = gridToLatLon(start[0], start[1]);
+      const query = new URLSearchParams({ offsetSec: String(offsetSec) });
+      if (radiusM !== null) {
+        query.set("nearLat", String(nearLat));
+        query.set("nearLon", String(nearLon));
+        query.set("radiusM", String(radiusM));
+      }
+
       const [hRes, rRes] = await Promise.all([
-        fetch(`${API_URL}/hazards`),
-        fetch(`${API_URL}/route`, {
+        tracedFetch(`/hazards?${query.toString()}`),
+        tracedFetch(`/route`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start, end }),
+          body: JSON.stringify({ start, end, profile, offsetSec }),
         }),
       ]);
+      if (!hRes.ok || !rRes.ok) throw new Error("API returned non-OK status");
       const hData = await hRes.json();
       const rData = await rRes.json();
       setHazards(hData.hazards || []);
       setFastest(rData.fastest || null);
       setSafest(rData.safest || null);
+      setComparison(rData.comparison || null);
+      setStorageMode(hData.storageMode || null);
+      setApiOnline(true);
     } catch (err) {
       console.error("Failed to fetch FrostRoute data:", err);
+      setApiOnline(false);
     }
-  }, [startIdx, endIdx]);
+  }, [startIdx, endIdx, profile, offsetSec, radiusM, tracedFetch]);
 
   useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    let active = true;
+    const run = async () => {
+      try {
+        const start = PLACES[startIdx].coords;
+        const end = PLACES[endIdx].coords;
+        const [nearLat, nearLon] = gridToLatLon(start[0], start[1]);
+        const query = new URLSearchParams({ offsetSec: String(offsetSec) });
+        if (radiusM !== null) {
+          query.set("nearLat", String(nearLat));
+          query.set("nearLon", String(nearLon));
+          query.set("radiusM", String(radiusM));
+        }
+
+        const [hRes, rRes] = await Promise.all([
+          tracedFetch(`/hazards?${query.toString()}`),
+          tracedFetch(`/route`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ start, end, profile, offsetSec }),
+          }),
+        ]);
+        if (!active) return;
+        if (!hRes.ok || !rRes.ok) throw new Error("API returned non-OK status");
+        const hData = await hRes.json();
+        const rData = await rRes.json();
+        if (!active) return;
+        setHazards(hData.hazards || []);
+        setFastest(rData.fastest || null);
+        setSafest(rData.safest || null);
+        setComparison(rData.comparison || null);
+        setStorageMode(hData.storageMode || null);
+        setApiOnline(true);
+      } catch (err) {
+        if (!active) return;
+        console.error("Failed to fetch FrostRoute data:", err);
+        setApiOnline(false);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [startIdx, endIdx, profile, offsetSec, radiusM, tracedFetch]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedCell(null);
+        setInspectorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const swapPlaces = () => {
+    setStartIdx(endIdx);
+    setEndIdx(startIdx);
+  };
 
   const reportHazard = async () => {
     if (!selectedCell) return;
     setLoading(true);
     try {
       const place = getPlaceName(selectedCell[0], selectedCell[1]);
-      await fetch(`${API_URL}/hazards`, {
+      const res = await tracedFetch(`/hazards`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type: hazardType,
-          label: hazardLabel || `${HAZARD_META[hazardType].label} near ${place}`,
+          label: hazardLabel.trim() || `${HAZARD_META[hazardType].label} near ${place}`,
           x: selectedCell[0],
           y: selectedCell[1],
         }),
       });
+      if (!res.ok) throw new Error("Post failed");
       setHazardLabel("");
       setSelectedCell(null);
+      setOffsetSec(0);
       await fetchAll();
+      showToast(`Posted ${HAZARD_META[hazardType].label.toLowerCase()} alert at ${place}`);
+    } catch {
+      showToast("Could not post alert — check API connection");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAction = async (id: string, action: "confirm" | "clear") => {
+  const handleAction = async (h: Hazard, action: "confirm" | "clear") => {
     setLoading(true);
     try {
-      await fetch(`${API_URL}/hazards/${id}/${action}`, { method: "POST" });
+      const res = await tracedFetch(`/hazards/${h.id}/${action}`, { method: "POST" });
+      if (!res.ok) throw new Error("Action failed");
       await fetchAll();
+      showToast(
+        action === "clear"
+          ? `Marked "${h.place || getPlaceName(h.x, h.y)}" as cleared — rerouting`
+          : `Confirmed report — confidence refreshed`
+      );
+    } catch {
+      showToast("Action failed — check API connection");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadScenario = async (next: ScenarioId) => {
+    setLoading(true);
+    setScenario(next);
+    try {
+      const res = await tracedFetch(`/demo/scenario`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario: next }),
+      });
+      if (!res.ok) throw new Error("Scenario failed");
+      setOffsetSec(0);
+      setSelectedCell(null);
+      await fetchAll();
+      const label = SCENARIOS.find((s) => s.id === next)?.label ?? next;
+      showToast(`Loaded "${label}" scenario`);
+    } catch {
+      showToast("Could not switch scenario");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetDemo = async () => {
+    await loadScenario("market_rush");
+  };
+
+  const copySafeRoute = async () => {
+    if (!safest) return;
+    const fromName = PLACES[startIdx].label;
+    const toName = PLACES[endIdx].label;
+    const profileName = WALK_PROFILES.find((p) => p.id === profile)?.label ?? profile;
+    const lines = [
+      `FrostRoute Safe Walk: ${fromName} → ${toName}`,
+      `Profile: ${profileName} | Safety: ${safest.safetyScore}% | ~${safest.estimatedMinutes} min (${safest.steps} blocks)`,
+      `Fastest route safety: ${fastest?.safetyScore ?? "—"}% (${fastest?.hazardsEncountered ?? 0} hazard(s))`,
+      "",
+      ...(safest.directions || []).map((d, i) => `${i + 1}. ${d}`),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      showToast("Copied accessible route summary to clipboard");
+    } catch {
+      showToast("Clipboard unavailable in this browser");
     }
   };
 
@@ -152,371 +312,735 @@ export default function Home() {
     if (!q) return;
     setAsking(true);
     try {
-      const res = await fetch(`${API_URL}/ask`, {
+      const res = await tracedFetch(`/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: q,
           start: PLACES[startIdx].coords,
           end: PLACES[endIdx].coords,
+          profile,
+          offsetSec,
         }),
       });
       const data = await res.json();
       setAssistantReply(data);
+    } catch {
+      setAssistantReply({
+        answer: "Unable to reach the FrostRoute API right now. Start the local server with python backend/src/local_server.py.",
+        poweredBy: "Offline",
+      });
     } finally {
       setAsking(false);
     }
   };
 
-  const isOnPath = (path: [number, number][] | undefined, x: number, y: number) =>
-    path?.some(([px, py]) => px === x && py === y) ?? false;
+  const activeHazards = hazards.filter((h) => !h.cleared && h.confidence > 0.05);
+  const clearedHazards = hazards.filter((h) => h.cleared || h.confidence <= 0.05);
+  const visibleHazards =
+    feedFilter === "active" ? activeHazards : feedFilter === "cleared" ? clearedHazards : hazards;
 
-  const activeCount = hazards.filter((h) => !h.cleared && h.confidence > 0.05).length;
+  const samePlace = startIdx === endIdx;
+
+  const setStartSafe = (idx: number) => {
+    setStartIdx(idx);
+    if (idx === endIdx) {
+      setEndIdx(idx === 4 ? 0 : 4);
+    }
+  };
+
+  const setEndSafe = (idx: number) => {
+    setEndIdx(idx);
+    if (idx === startIdx) {
+      setStartIdx(idx === 0 ? 4 : 0);
+    }
+  };
+
+  const extraSteps =
+    safest && fastest ? Math.max(0, safest.steps - fastest.steps) : 0;
 
   return (
-    <main className="min-h-screen bg-[#F8F7F4] text-slate-900">
-      {/* Top Navigation Bar */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center text-xl shadow-sm">
-              ❄️
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-slate-900">FrostRoute</h1>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
-                  Live Safe Walk
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">
-                Avoid black ice, snowy sidewalks, and dark streets this winter.
-              </p>
-            </div>
+    <ErrorBoundary>
+    <div className="min-h-screen flex flex-col bg-[#F2F0EA] text-[#141C24]">
+      {/* Top Utility Bar */}
+      <header className="sticky top-0 z-30 h-14 bg-[#FAF9F6]/95 backdrop-blur border-b border-[#D9D6CC] px-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded bg-[#141C24] text-[#FAF9F6] flex items-center justify-center shrink-0">
+            <SnowflakeBrandIcon className="w-4.5 h-4.5" />
+          </div>
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h1 className="text-[15px] font-semibold tracking-tight text-[#141C24]">FrostRoute</h1>
+            <span className="hidden sm:inline text-xs text-[#7B8794] truncate">
+              Winter Walk &amp; Accessibility Navigator
+            </span>
+          </div>
+        </div>
+
+        {/* Layer toggles + API status + Reset */}
+        <div className="flex items-center gap-2">
+          <div className="hidden md:flex items-center gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
+            <button
+              onClick={() => setShowSafest((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition ${
+                showSafest
+                  ? "bg-white text-[#0F5E6B] shadow-[0_1px_1px_rgba(0,0,0,0.05)]"
+                  : "text-[#7B8794] hover:text-[#141C24]"
+              }`}
+            >
+              <span className="w-3 h-0.5 bg-[#0F5E6B] inline-block rounded-full" />
+              Safe Walk
+            </button>
+            <button
+              onClick={() => setShowFastest((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition ${
+                showFastest
+                  ? "bg-white text-[#C2412D] shadow-[0_1px_1px_rgba(0,0,0,0.05)]"
+                  : "text-[#7B8794] hover:text-[#141C24]"
+              }`}
+            >
+              <span className="w-3 h-0.5 border-t-2 border-dashed border-[#C2412D] inline-block" />
+              Fastest
+            </button>
           </div>
 
-          {/* Simple Start -> Destination Picker */}
-          <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
-            <span className="text-xs font-medium text-slate-500 pl-2">From:</span>
-            <select
-              value={startIdx}
-              onChange={(e) => setStartIdx(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            >
-              {PLACES.map((p, i) => (
-                <option key={p.label} value={i}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs font-medium text-slate-400">→ To:</span>
-            <select
-              value={endIdx}
-              onChange={(e) => setEndIdx(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            >
-              {PLACES.map((p, i) => (
-                <option key={p.label} value={i}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+          {/* Instant 3-minute Demo Scenario selector */}
+          <select
+            value={scenario}
+            onChange={(e) => loadScenario(e.target.value as ScenarioId)}
+            disabled={loading}
+            aria-label="Load demo scenario"
+            className="hidden sm:block px-2 py-1.5 rounded border border-[#D9D6CC] bg-white text-[11px] font-medium text-[#141C24] hover:border-[#0F5E6B] focus:outline-none focus:border-[#0F5E6B] cursor-pointer"
+          >
+            {SCENARIOS.map((s) => (
+              <option key={s.id} value={s.id}>
+                Demo: {s.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setInspectorOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#0F5E6B] text-[11px] font-medium text-[#141C24] transition"
+          >
+            <LayersIcon className="w-3.5 h-3.5 text-[#0F5E6B]" />
+            <span className="hidden sm:inline">AWS Stack</span>
+          </button>
+
+          <button
+            onClick={resetDemo}
+            disabled={loading}
+            title="Restore initial demo hazards"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#141C24] text-[11px] font-medium text-[#52606D] hover:text-[#141C24] transition disabled:opacity-50"
+          >
+            <RefreshIcon className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Reset</span>
+          </button>
+
+          <div
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] font-mono ${
+              apiOnline === true
+                ? "border-[#B8D5D5] bg-[#E8F2F2] text-[#0F5E6B]"
+                : apiOnline === false
+                ? "border-[#E3C1BA] bg-[#F9EBE8] text-[#C2412D]"
+                : "border-[#D9D6CC] bg-white text-[#7B8794]"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                apiOnline === true
+                  ? "bg-[#0F5E6B]"
+                  : apiOnline === false
+                  ? "bg-[#C2412D]"
+                  : "bg-[#9AA3AC]"
+              }`}
+            />
+            <span className="hidden sm:inline">
+              {apiOnline === true ? "Live API" : apiOnline === false ? "Offline" : "Connecting"}
+            </span>
           </div>
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto p-6 space-y-6">
-        {/* 3 Clear Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white rounded-2xl border border-sky-200 p-5 shadow-xs">
-            <div className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-              Recommended Safe Walk
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-3xl font-bold text-slate-900">
-                {safest ? `${safest.safetyScore}% Safe` : "—"}
-              </span>
-              <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-sky-50 text-sky-700">
-                {safest ? `${safest.steps} blocks` : ""}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-2">
-              {safest?.hazardsEncountered === 0
-                ? "Clear path — avoids all reported winter hazards."
-                : `Avoids major ice; ${safest?.hazardsEncountered ?? 0} minor caution(s).`}
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Usual Fastest Route
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-3xl font-bold text-rose-600">
-                {fastest ? `${fastest.safetyScore}% Safe` : "—"}
-              </span>
-              <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-rose-50 text-rose-700">
-                {fastest ? `${fastest.hazardsEncountered} hazard(s)` : ""}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-2">
-              Shortest distance, but may cross slippery or unlit blocks.
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Community Alerts
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-3xl font-bold text-slate-900">{activeCount} Active</span>
-              <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
-                Auto-fades in 90m
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-2">
-              Tap any block on the map below to warn neighbors.
-            </p>
-          </div>
+      {/* Toast feedback */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded bg-[#141C24] text-[#FAF9F6] text-xs font-medium shadow-md"
+        >
+          {toast}
         </div>
+      )}
 
-        {/* Ask Winter Walk Assistant (Strands Agents) */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-semibold text-slate-900">Ask Winter Walk Assistant</h2>
-              <p className="text-xs text-slate-500">
-                Ask in plain English — powered by Strands Agents
-              </p>
+      {/* Compact mobile scenario & layer bar so 360px/390px users keep full parity */}
+      <div className="md:hidden bg-[#FAF9F6] border-b border-[#D9D6CC] px-3 py-2 flex items-center justify-between gap-2 overflow-x-auto">
+        <select
+          value={scenario}
+          onChange={(e) => loadScenario(e.target.value as ScenarioId)}
+          disabled={loading}
+          aria-label="Load demo scenario"
+          className="px-2 py-1 rounded border border-[#D9D6CC] bg-white text-[11px] font-medium text-[#141C24] shrink-0"
+        >
+          {SCENARIOS.map((s) => (
+            <option key={s.id} value={s.id}>
+              Demo: {s.label}
+            </option>
+          ))}
+        </select>
+
+        <div className="flex items-center gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA] shrink-0">
+          <button
+            onClick={() => setShowSafest((v) => !v)}
+            aria-pressed={showSafest}
+            className={`px-2 py-1 rounded-sm text-[10.5px] font-medium ${
+              showSafest ? "bg-white text-[#0F5E6B]" : "text-[#7B8794]"
+            }`}
+          >
+            Safe
+          </button>
+          <button
+            onClick={() => setShowFastest((v) => !v)}
+            aria-pressed={showFastest}
+            className={`px-2 py-1 rounded-sm text-[10.5px] font-medium ${
+              showFastest ? "bg-white text-[#C2412D]" : "text-[#7B8794]"
+            }`}
+          >
+            Fastest
+          </button>
+        </div>
+      </div>
+
+      {/* Offline API notice */}
+      {apiOnline === false && (
+        <div className="bg-[#F9EBE8] border-b border-[#E3C1BA] px-4 py-2 text-xs text-[#8C2B1D] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangleIcon className="w-4 h-4 shrink-0" />
+            <span>
+              Backend API unreachable at <code className="font-mono">{API_URL}</code>. Start locally with{" "}
+              <code className="font-mono bg-white/70 px-1.5 py-0.5 rounded">
+                python backend/src/local_server.py
+              </code>
+            </span>
+          </div>
+          <button onClick={fetchAll} className="underline font-medium hover:text-[#141C24]">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Main 3-Pane Map-First Workspace */}
+      <main className="flex-1 grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)_330px] min-h-[calc(100vh-3.5rem)]">
+        {/* LEFT RAIL: Trip Planner, Accessibility Profile, Route Comparison, Decay Scrubber */}
+        <aside className="border-b lg:border-b-0 lg:border-r border-[#D9D6CC] bg-[#FAF9F6] flex flex-col divide-y divide-[#D9D6CC]">
+          {/* Origin / Destination */}
+          <section className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
+                Trip
+              </span>
+              <button
+                onClick={swapPlaces}
+                className="flex items-center gap-1 text-[11px] font-medium text-[#52606D] hover:text-[#0F5E6B] transition"
+              >
+                <SwapIcon className="w-3.5 h-3.5" />
+                Swap
+              </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                "Is it safe with a stroller?",
-                "Where is the black ice?",
-              ].map((sample) => (
-                <button
-                  key={sample}
-                  onClick={() => {
-                    setQuestion(sample);
-                    askAssistant(sample);
-                  }}
-                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 transition"
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-[#0F5E6B] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                  A
+                </span>
+                <select
+                  value={startIdx}
+                  onChange={(e) => setStartSafe(Number(e.target.value))}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white text-xs font-medium text-[#141C24] focus:outline-none focus:border-[#0F5E6B]"
                 >
-                  {sample}
+                  {PLACES.map((p, i) => (
+                    <option key={p.label} value={i}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-[#141C24] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                  B
+                </span>
+                <select
+                  value={endIdx}
+                  onChange={(e) => setEndSafe(Number(e.target.value))}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white text-xs font-medium text-[#141C24] focus:outline-none focus:border-[#0F5E6B]"
+                >
+                  {PLACES.map((p, i) => (
+                    <option key={p.label} value={i}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {samePlace && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#FAF2E6] border border-[#E6CFA8] text-[10.5px] text-[#8A5006]">
+                  <span>Origin and destination match</span>
+                  <button
+                    type="button"
+                    onClick={() => setEndIdx(startIdx === 4 ? 0 : 4)}
+                    className="font-semibold underline hover:text-[#141C24] shrink-0"
+                  >
+                    Fix route
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Accessibility Profile */}
+          <section className="p-4 space-y-2">
+            <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] block">
+              Mobility Profile
+            </span>
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
+              {WALK_PROFILES.map((p) => {
+                const active = profile === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => setProfile(p.id)}
+                    className={`px-1.5 py-1.5 rounded-sm text-[11px] font-medium transition leading-tight ${
+                      active
+                        ? "bg-white text-[#141C24] shadow-[0_1px_2px_rgba(20,28,36,0.08)]"
+                        : "text-[#52606D] hover:text-[#141C24]"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[#7B8794]">
+              {WALK_PROFILES.find((p) => p.id === profile)?.hint}
+            </p>
+          </section>
+
+          {/* Route Comparison */}
+          <section className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
+                Route Comparison
+              </span>
+              {offsetSec > 0 && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FAF2E6] text-[#A8640A] border border-[#E6CFA8]">
+                  Preview {formatOffsetLabel(offsetSec)}
+                </span>
+              )}
+            </div>
+
+            {/* Safe Walk card */}
+            <div className="p-3 rounded-md border border-[#0F5E6B]/40 bg-[#E4F1F3]/55 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#0F5E6B] truncate">
+                  <WalkIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Safe Walk · {WALK_PROFILES.find((p) => p.id === profile)?.label}
+                  </span>
+                </span>
+                <span className="font-mono text-sm font-bold text-[#0F5E6B] shrink-0">
+                  {safest ? `${safest.safetyScore}%` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] font-mono text-[#235454]">
+                <span>{safest?.estimatedMinutes ?? "—"} min</span>
+                <span>{safest?.steps ?? "—"} blk</span>
+                <span className="flex items-center gap-0.5">
+                  <LampIcon className="w-3 h-3" />
+                  {safest?.lightingPct ?? 100}%
+                </span>
+              </div>
+
+              {/* Micro accessibility quality bars */}
+              {safest ? (
+                <div className="grid grid-cols-3 gap-2 pt-0.5">
+                  {[
+                    { label: "Safety", val: safest.safetyScore },
+                    { label: "Lit", val: safest.lightingPct ?? 100 },
+                    { label: "Clear", val: safest.clearSurfacePct ?? 100 },
+                  ].map((m) => (
+                    <div key={m.label} className="space-y-0.5">
+                      <div className="flex justify-between text-[9.5px] font-mono text-[#355A61]">
+                        <span>{m.label}</span>
+                        <span>{m.val}%</span>
+                      </div>
+                      <div className="h-1 rounded-full bg-[#0F5E6B]/15 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#0F5E6B] transition-all duration-300"
+                          style={{ width: `${m.val}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="h-4 rounded bg-[#0F5E6B]/10 animate-pulse" />
+              )}
+
+              {/* Explainable detour chips — hover to highlight avoided node on map */}
+              {comparison && comparison.avoidedHazards.length > 0 && (
+                <div className="space-y-1 pt-0.5">
+                  <div className="text-[9.5px] font-mono uppercase tracking-wider text-[#355A61]">
+                    Why this route? (+{comparison.safetyGainPts} pts)
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {comparison.avoidedHazards.slice(0, 3).map((ah) => (
+                      <button
+                        key={ah.id}
+                        type="button"
+                        onMouseEnter={() => setHoveredHazardId(ah.id)}
+                        onMouseLeave={() => setHoveredHazardId(null)}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 border border-[#0F5E6B]/25 hover:border-[#0F5E6B] text-[10px] text-[#141C24] transition"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: HAZARD_META[ah.type].color }}
+                        />
+                        <span className="truncate max-w-[140px]">
+                          Avoids {ah.place || HAZARD_META[ah.type].shortLabel}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#355A61] leading-snug">
+                {safest?.hazardsEncountered === 0
+                  ? `Clear path (${extraSteps === 0 ? "no detour" : `+${extraSteps} blk detour`}).`
+                  : `${safest?.hazardsEncountered ?? 0} caution block(s) remaining.`}
+              </p>
+              <div className="pt-1 flex items-center justify-between border-t border-[#0F5E6B]/15">
+                <span className="text-[10px] font-mono text-[#355A61]">
+                  {fastest && safest
+                    ? `${Math.max(0, fastest.hazardsEncountered - safest.hazardsEncountered)} hazard(s) avoided`
+                    : "Calculating…"}
+                </span>
+                <button
+                  onClick={copySafeRoute}
+                  disabled={!safest}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F5E6B] hover:underline disabled:opacity-40"
+                >
+                  <ShareIcon className="w-3 h-3" />
+                  Copy route
+                </button>
+              </div>
+            </div>
+
+            {/* Fastest Route card */}
+            <div className="p-3 rounded-md border border-[#D9D6CC] bg-white space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#C2412D]">
+                  <span className="w-3 border-t-2 border-dashed border-[#C2412D] inline-block" />
+                  Usual Fastest
+                </span>
+                <span className="font-mono text-sm font-bold text-[#C2412D]">
+                  {fastest ? `${fastest.safetyScore}%` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] font-mono text-[#52606D]">
+                <span>{fastest?.estimatedMinutes ?? "—"} min</span>
+                <span>{fastest?.steps ?? "—"} blk</span>
+                <span className="text-[#C2412D] font-medium">
+                  {fastest ? `${fastest.hazardsEncountered} hazard${fastest.hazardsEncountered === 1 ? "" : "s"}` : "—"}
+                </span>
+              </div>
+            </div>
+
+            {/* Turn-by-turn directions accordion */}
+            {safest?.directions && safest.directions.length > 0 && (
+              <div>
+                <button
+                  onClick={() => setShowDirections((v) => !v)}
+                  className="w-full py-1.5 text-[11px] font-medium text-[#52606D] hover:text-[#141C24] flex items-center justify-between"
+                >
+                  <span>{showDirections ? "Hide step-by-step walk" : "Show step-by-step walk"}</span>
+                  <span className="font-mono text-[10px]">{showDirections ? "−" : "+"}</span>
+                </button>
+                {showDirections && (
+                  <ol className="mt-1.5 space-y-1.5 pl-4 border-l border-[#0F5E6B]/30 text-[11px] text-[#334155]">
+                    {safest.directions.map((step, idx) => (
+                      <li key={idx} className="leading-snug">
+                        {step}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Time-Decay Simulation Scrubber + Live SVG Curve */}
+          <section className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] flex items-center gap-1">
+                <ClockIcon className="w-3 h-3" />
+                Time-Decay Preview
+              </span>
+              <span className="text-[11px] font-mono font-semibold text-[#141C24]">
+                {formatOffsetLabel(offsetSec)}
+              </span>
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={10800}
+              step={900}
+              value={offsetSec}
+              onChange={(e) => setOffsetSec(Number(e.target.value))}
+              aria-label="Simulate hazard age decay forward in time"
+              className="w-full accent-[#0F5E6B] cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] font-mono text-[#7B8794]">
+              <button onClick={() => setOffsetSec(0)} className="hover:text-[#141C24]">
+                Now
+              </button>
+              <button onClick={() => setOffsetSec(3600)} className="hover:text-[#141C24]">
+                +1h
+              </button>
+              <button onClick={() => setOffsetSec(5400)} className="hover:text-[#141C24]">
+                +90m
+              </button>
+              <button onClick={() => setOffsetSec(10800)} className="hover:text-[#141C24]">
+                +3h
+              </button>
+            </div>
+
+            <DecayCurve hazards={hazards} offsetSec={offsetSec} />
+
+            {/* OpenSearch Geo-Radius Filter */}
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] flex items-center gap-1">
+                  <RadarIcon className="w-3 h-3 text-[#0F5E6B]" />
+                  Geo-Radius Filter
+                </span>
+                <span className="text-[10px] font-mono text-[#7B8794]">
+                  {radiusM ? `${radiusM}m from A` : "All blocks"}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
+                {RADIUS_OPTIONS.map((opt) => (
+                  <button
+                    key={String(opt)}
+                    onClick={() => setRadiusM(opt)}
+                    className={`py-1 rounded-sm text-[10px] font-mono transition ${
+                      radiusM === opt
+                        ? "bg-white text-[#0F5E6B] font-semibold shadow-[0_1px_1px_rgba(0,0,0,0.06)]"
+                        : "text-[#52606D] hover:text-[#141C24]"
+                    }`}
+                  >
+                    {opt === null ? "All" : `${opt}m`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        </aside>
+
+        {/* CENTER: Hero Cartographic Map + Anchored Report Drawer + Assistant Dock */}
+        <section className="flex flex-col min-h-[460px] lg:min-h-0 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)]">
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NeighborhoodMap
+              hazards={hazards}
+              fastest={fastest}
+              safest={safest}
+              start={PLACES[startIdx].coords}
+              end={PLACES[endIdx].coords}
+              selectedCell={selectedCell}
+              onSelectCell={setSelectedCell}
+              showFastest={showFastest}
+              showSafest={showSafest}
+              hoveredHazardId={hoveredHazardId}
+              radiusM={radiusM}
+            />
+          </div>
+
+          {selectedCell && (
+            <ReportDrawer
+              cell={selectedCell}
+              hazardType={hazardType}
+              onChangeType={setHazardType}
+              label={hazardLabel}
+              onChangeLabel={setHazardLabel}
+              onSubmit={reportHazard}
+              onClose={() => setSelectedCell(null)}
+              loading={loading}
+            />
+          )}
+
+          <WalkAssistantDock
+            open={assistantOpen}
+            onToggle={() => setAssistantOpen((v) => !v)}
+            question={question}
+            onChangeQuestion={setQuestion}
+            onAsk={askAssistant}
+            asking={asking}
+            reply={assistantReply}
+          />
+        </section>
+
+        {/* RIGHT RAIL: Field Reports Feed */}
+        <aside className="border-t lg:border-t-0 lg:border-l border-[#D9D6CC] bg-[#FAF9F6] flex flex-col">
+          <div className="px-4 py-3 border-b border-[#D9D6CC] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
+                Field Reports
+              </h2>
+              <span className="text-[10px] font-mono text-[#7B8794]">
+                {activeHazards.length} active · {clearedHazards.length} cleared
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
+              {(
+                [
+                  { id: "active", label: "Active" },
+                  { id: "cleared", label: "Cleared" },
+                  { id: "all", label: "All" },
+                ] as { id: FeedFilter; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setFeedFilter(tab.id)}
+                  className={`py-1 rounded-sm text-[11px] font-medium transition ${
+                    feedFilter === tab.id
+                      ? "bg-white text-[#141C24] shadow-[0_1px_1px_rgba(0,0,0,0.06)]"
+                      : "text-[#52606D] hover:text-[#141C24]"
+                  }`}
+                >
+                  {tab.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && askAssistant()}
-              placeholder="e.g. Is it safe to walk to Central Station right now?"
-              className="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
-            />
-            <button
-              onClick={() => askAssistant()}
-              disabled={asking}
-              className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-50"
-            >
-              {asking ? "Checking..." : "Ask"}
-            </button>
+          <div className="flex-1 overflow-y-auto divide-y divide-[#E4E1D8] max-h-[560px] lg:max-h-[calc(100vh-9.5rem)]">
+            {visibleHazards.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#7B8794]">
+                No reports in this view. Click any intersection on the map to add one.
+              </div>
+            ) : (
+              visibleHazards.map((h) => {
+                const meta = HAZARD_META[h.type];
+                const pct = Math.round(h.confidence * 100);
+                const isInactive = h.cleared || pct <= 5;
+                return (
+                  <article
+                    key={h.id}
+                    onMouseEnter={() => setHoveredHazardId(h.id)}
+                    onMouseLeave={() => setHoveredHazardId(null)}
+                    className={`px-4 py-3.5 transition ${
+                      isInactive ? "opacity-60 bg-[#F2F0EA]/60" : "hover:bg-white"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${meta.bgClass} ${meta.borderClass} ${meta.textClass}`}
+                          >
+                            <HazardGlyph type={h.type} className="w-3 h-3" />
+                            {meta.shortLabel}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#7B8794]">
+                            {formatAge(h.ageSeconds)}
+                          </span>
+                        </div>
+                        <p className="text-[12.5px] font-medium text-[#141C24] leading-snug mt-1.5">
+                          {h.label}
+                        </p>
+                        <div className="flex items-center gap-2 mt-1 text-[11px] text-[#52606D]">
+                          <span className="truncate">{h.place || getPlaceName(h.x, h.y)}</span>
+                          <span>·</span>
+                          <span className="font-mono text-[10px] shrink-0">
+                            {h.confirmations} conf
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-mono text-sm font-bold ${
+                            isInactive ? "text-[#7B8794]" : "text-[#141C24]"
+                          }`}
+                        >
+                          {h.cleared ? "0%" : `${pct}%`}
+                        </div>
+                        <div className="text-[9.5px] font-mono text-[#7B8794]">
+                          {h.cleared ? "cleared" : `TTL ${formatDuration(h.ttlRemainingSec)}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Thin confidence decay bar */}
+                    <div className="mt-2.5 h-1 w-full rounded-full bg-[#E4E1D8] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${h.cleared ? 0 : pct}%`,
+                          backgroundColor: meta.color,
+                        }}
+                      />
+                    </div>
+
+                    {!h.cleared && (
+                      <div className="flex gap-1.5 mt-2.5">
+                        <button
+                          onClick={() => handleAction(h, "confirm")}
+                          disabled={loading}
+                          className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#141C24] text-[11px] font-medium text-[#52606D] hover:text-[#141C24] transition disabled:opacity-50"
+                        >
+                          <PlusIcon className="w-3 h-3" />
+                          Still there
+                        </button>
+                        <button
+                          onClick={() => handleAction(h, "clear")}
+                          disabled={loading}
+                          className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded border border-[#B8D5D5] bg-[#E8F2F2] hover:bg-[#0F5E6B] hover:border-[#0F5E6B] text-[11px] font-medium text-[#0F5E6B] hover:text-white transition disabled:opacity-50"
+                        >
+                          <CheckIcon className="w-3 h-3" />
+                          Cleared
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
           </div>
 
-          {assistantReply && (
-            <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sm text-slate-800">
-              <p>{assistantReply.answer}</p>
-              <div className="text-[11px] text-sky-700 font-medium mt-1">
-                {assistantReply.poweredBy}
-              </div>
-            </div>
-          )}
-        </section>
+          {/* Subtle AWS stack footer */}
+          <button
+            onClick={() => setInspectorOpen(true)}
+            className="px-4 py-2.5 border-t border-[#D9D6CC] bg-[#F2F0EA] hover:bg-[#EAE7DF] text-[10px] font-mono text-[#52606D] flex items-center justify-between transition text-left"
+          >
+            <span>DynamoDB TTL · Lambda</span>
+            <span className="text-[#0F5E6B] font-semibold">Inspect →</span>
+          </button>
+        </aside>
+      </main>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Interactive Neighborhood Map */}
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div>
-                <h2 className="font-semibold text-slate-900">Neighborhood Walk Map</h2>
-                <p className="text-xs text-slate-500">Tap any block to report ice, snow, or a dark street</p>
-              </div>
-              <div className="flex items-center gap-4 text-xs font-medium text-slate-600">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-full bg-sky-500 inline-block" /> Safe Walk
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-full bg-rose-400 inline-block" /> Fastest
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-5 gap-2.5">
-              {Array.from({ length: 5 }).map((_, y) =>
-                Array.from({ length: 5 }).map((__, x) => {
-                  const activeHazards = hazards.filter((h) => h.x === x && h.y === y && h.confidence > 0.05);
-                  const onSafe = isOnPath(safest?.path, x, y);
-                  const onFast = isOnPath(fastest?.path, x, y);
-                  const isSelected = selectedCell?.[0] === x && selectedCell?.[1] === y;
-                  const landmark = LANDMARKS[`${x},${y}`];
-
-                  return (
-                    <button
-                      key={`${x}-${y}`}
-                      onClick={() => setSelectedCell([x, y])}
-                      className={`relative h-20 rounded-xl border p-2 text-left transition-all flex flex-col justify-between ${
-                        isSelected
-                          ? "border-slate-900 bg-slate-50 ring-2 ring-sky-500"
-                          : onSafe
-                          ? "border-sky-400 bg-sky-50/70"
-                          : onFast
-                          ? "border-rose-300 bg-rose-50/50"
-                          : "border-slate-200 bg-slate-50/40 hover:border-slate-300 hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between w-full">
-                        <span className="text-[10px] font-medium text-slate-400 truncate">
-                          {STREETS_X[x]}
-                        </span>
-                        <div className="flex gap-1">
-                          {onSafe && <span className="w-2.5 h-2.5 rounded-full bg-sky-500" title="Safe Walk" />}
-                          {onFast && <span className="w-2.5 h-2.5 rounded-full bg-rose-400" title="Fastest" />}
-                        </div>
-                      </div>
-
-                      {landmark && (
-                        <span className="text-[11px] font-semibold text-slate-800 leading-tight">{landmark}</span>
-                      )}
-
-                      {activeHazards.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {activeHazards.map((h) => (
-                            <span
-                              key={h.id}
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold text-white ${HAZARD_META[h.type].dot}`}
-                            >
-                              {HAZARD_META[h.type].icon} {Math.round(h.confidence * 100)}%
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {selectedCell && (
-              <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-slate-800">
-                    Report a hazard at {getPlaceName(selectedCell[0], selectedCell[1])}
-                  </span>
-                  <button
-                    onClick={() => setSelectedCell(null)}
-                    className="text-xs text-slate-400 hover:text-slate-600"
-                  >
-                    Cancel
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(Object.keys(HAZARD_META) as HazardType[]).map((type) => (
-                    <button
-                      key={type}
-                      onClick={() => setHazardType(type)}
-                      className={`py-2 px-3 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 transition ${
-                        hazardType === type
-                          ? "border-sky-600 bg-sky-50 text-sky-800"
-                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span>{HAZARD_META[type].icon}</span>
-                      <span>{HAZARD_META[type].label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={hazardLabel}
-                    onChange={(e) => setHazardLabel(e.target.value)}
-                    placeholder="Optional note (e.g. Slippery near crosswalk)"
-                    className="flex-1 px-3 py-2 rounded-lg bg-white border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  />
-                  <button
-                    onClick={reportHazard}
-                    disabled={loading}
-                    className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold text-sm transition disabled:opacity-50"
-                  >
-                    Post Alert
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Live Community Updates */}
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col">
-            <h2 className="font-semibold text-slate-900">Live Community Updates</h2>
-            <p className="text-xs text-slate-500 mb-4">
-              Older reports fade automatically unless neighbors confirm them.
-            </p>
-
-            <div className="space-y-3 overflow-y-auto max-h-[460px] pr-1">
-              {hazards.map((h) => (
-                <div
-                  key={h.id}
-                  className={`p-3.5 rounded-xl border ${
-                    h.cleared ? "border-slate-100 bg-slate-50/50 opacity-60" : "border-slate-200 bg-white"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${HAZARD_META[h.type].badge}`}
-                      >
-                        {HAZARD_META[h.type].icon} {HAZARD_META[h.type].label}
-                      </span>
-                      <div className="font-medium text-sm text-slate-900 mt-1.5">{h.label}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {getPlaceName(h.x, h.y)} • {h.confirmations} neighbor{h.confirmations === 1 ? "" : "s"} confirmed
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-sm font-bold text-sky-700">{Math.round(h.confidence * 100)}%</div>
-                      <div className="text-[10px] text-slate-400">certainty</div>
-                    </div>
-                  </div>
-
-                  {!h.cleared && (
-                    <div className="flex gap-2 mt-3">
-                      <button
-                        onClick={() => handleAction(h.id, "confirm")}
-                        disabled={loading}
-                        className="flex-1 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 transition"
-                      >
-                        👍 Still There
-                      </button>
-                      <button
-                        onClick={() => handleAction(h.id, "clear")}
-                        disabled={loading}
-                        className="flex-1 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-medium text-emerald-700 transition"
-                      >
-                        ✅ It&apos;s Cleared
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
-    </main>
+      <AwsInspector
+        open={inspectorOpen}
+        onClose={() => setInspectorOpen(false)}
+        hazards={hazards}
+        traces={traces}
+        radiusM={radiusM}
+        originLatLon={gridToLatLon(PLACES[startIdx].coords[0], PLACES[startIdx].coords[1])}
+        apiUrl={API_URL}
+        storageMode={storageMode}
+      />
+    </div>
+    </ErrorBoundary>
   );
 }

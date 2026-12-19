@@ -27,9 +27,10 @@ FrostRoute solves this by computing and comparing the **Usual Fastest Route** ag
 
 ## Unique Selling Proposition
 
-1. **Recency-Weighted Hazard Decay:** Winter hazards are temporary. FrostRoute scores each report using an exponential time-decay function (90-minute half-life) combined with neighbor confirmations, backed by DynamoDB Time-to-Live (TTL) expiration.
-2. **Accessible, Plain-English Interface:** Uses recognizable neighborhood landmarks instead of raw coordinates, tap-to-report blocks, and one-click community verification (*Still There* / *It's Cleared*).
-3. **Winter Walk Assistant (Strands Agents):** Lets users ask natural-language questions (such as *"Is it safe with a stroller?"*) and receive concise guidance grounded in live route and hazard data.
+1. **Recency-Weighted Hazard Decay:** Winter hazards are temporary. FrostRoute scores each report using an exponential time-decay function (90-minute half-life) combined with neighbor confirmations, backed by DynamoDB Time-to-Live (TTL) expiration. A live **Time-Decay Preview** scrubber and decay curve let users visualize how older alerts lose weight and unblock routes.
+2. **Cartographic Route Comparison & Explainable Detours:** Draws the **Usual Fastest Route** (dashed vermilion) against the **Recommended Safe Walk** (solid alpine teal) on an interactive street map with **accessibility profiles** (`Standard`, `Stroller / Wheel`, `After Dark`), micro-metrics (`Safety`, `Lit`, `Clear`), plain-English turn-by-turn steps, and clickable *"Avoids…"* detour chips.
+3. **One-Click Geo-Radius & AWS Live Inspector:** Supports Haversine geo-radius filtering (`GET /hazards?nearLat=...&nearLon=...&radiusM=...`) with a live map overlay, plus an **AWS Stack Inspector** displaying recent Lambda call latencies, DynamoDB TTL records, and the equivalent OpenSearch `geo_distance` query.
+4. **Winter Walk Assistant (Strands Agents):** Lets users ask natural-language questions (such as *"Is it safe with a stroller?"*) grounded in live route, lighting, and hazard data.
 
 ## Stakeholders
 
@@ -112,6 +113,25 @@ frost-route/
    npm install
    npm run dev
    ```
+
+### Run Tests
+
+```bash
+python -m unittest discover -s backend/tests -v
+```
+
+### API Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/hazards` | List hazards (supports `offsetSec`, `nearLat`, `nearLon`, `radiusM`) |
+| `POST` | `/hazards` | Create a new hazard report with input validation & 4h TTL |
+| `POST` | `/hazards/{id}/confirm` | Confirm an existing hazard and refresh recency |
+| `POST` | `/hazards/{id}/clear` | Mark a hazard cleared (`confidence = 0.0`) |
+| `POST` | `/route` | Compute Fastest vs. Safe Walk with `profile`, `offsetSec`, `directions`, and `comparison` |
+| `POST` | `/ask` | Ask the Strands Agents Winter Walk Assistant |
+| `POST` | `/demo/reset` | Restore default local demo hazards (`LOCAL_MODE=1`) |
+| `POST` | `/demo/scenario` | Switch demo scenarios (`market_rush`, `black_ice_storm`, `after_dark_outage`, `all_cleared`) |
 
 ## Deployment
 
