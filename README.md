@@ -1,72 +1,78 @@
-# FrostRoute ❄️
+# FrostRoute
 
-**Safe Winter Walk & Accessibility Navigator** — built for the **Build for winter, run it on AWS** hackathon.
+FrostRoute is a safe winter walk and accessibility navigator that routes pedestrians around black ice, unshoveled sidewalks, slushy crossings, and unlit streets using recency-weighted hazard scoring on AWS.
 
-- **Live App:** https://frost-route.amplify.app/
+- **Live Application:** https://frost-route.amplify.app/
 - **API Endpoint:** https://qebt0pkfs7.execute-api.ap-south-1.amazonaws.com
 
----
+## Table of Contents
 
-## 🎯 Objective
-Winter evenings bring sudden black ice, unshoveled sidewalks, slushy crossings, and broken streetlights. Standard navigation apps optimize purely for **shortest distance**, often routing pedestrians, parents with strollers, wheelchair users, and seniors straight through hazardous blocks.
-
-**FrostRoute** computes and compares the **Usual Fastest Route** against the **Recommended Safe Walk**, dynamically rerouting around active winter hazards while automatically decaying stale reports over time.
-
----
-
-## 💡 Unique Selling Proposition (USP)
-1. **Recency-Weighted Hazard Decay (The Hard Part):** Winter hazards are temporary—ice melts and sidewalks get shoveled. FrostRoute scores every report using an exponential time-decay model (90-minute half-life) combined with neighbor confirmations, plus automatic DynamoDB TTL expiration.
-2. **Non-Tech-Savvy First UI:** Plain-English landmarks (*Holiday Market*, *Central Station*), tap-to-report neighborhood blocks, and one-click **👍 Still There** / **✅ It's Cleared** community updates.
-3. **Built-in Strands Agents Concierge:** Users can ask natural questions like *"Is it safe with a stroller?"* or *"Where is the black ice?"* and receive plain-English guidance grounded in live route and hazard data.
+- [Objective](#objective)
+- [Unique Selling Proposition](#unique-selling-proposition)
+- [Stakeholders](#stakeholders)
+- [Architecture](#architecture)
+- [Tech Stack](#tech-stack)
+- [Algorithms](#algorithms)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Deployment](#deployment)
 
 ---
 
-## 👥 Stakeholders
-- **Everyday Pedestrians & Commuters:** Walking to transit stations or holiday markets after dark.
-- **Accessibility & Caregivers:** Parents with strollers, wheelchair users, and elderly walkers who need ice-free, well-lit paths.
-- **Local Communities & Volunteers:** Neighbors who report, confirm, or mark hazards as cleared in real time.
+## Objective
 
----
+Winter evenings introduce rapidly changing sidewalk hazards—black ice, unshoveled snowbanks, slush, and broken streetlights. Standard navigation tools optimize strictly for shortest distance, which frequently routes pedestrians, parents with strollers, wheelchair users, and older adults through unsafe blocks.
 
-## 🏗️ Architecture
+FrostRoute solves this by computing and comparing the **Usual Fastest Route** against a **Recommended Safe Walk**, dynamically avoiding active hazards while expiring stale reports automatically.
+
+## Unique Selling Proposition
+
+1. **Recency-Weighted Hazard Decay:** Winter hazards are temporary. FrostRoute scores each report using an exponential time-decay function (90-minute half-life) combined with neighbor confirmations, backed by DynamoDB Time-to-Live (TTL) expiration.
+2. **Accessible, Plain-English Interface:** Uses recognizable neighborhood landmarks instead of raw coordinates, tap-to-report blocks, and one-click community verification (*Still There* / *It's Cleared*).
+3. **Winter Walk Assistant (Strands Agents):** Lets users ask natural-language questions (such as *"Is it safe with a stroller?"*) and receive concise guidance grounded in live route and hazard data.
+
+## Stakeholders
+
+- **Pedestrians and Commuters:** People walking to transit stations, clinics, or winter markets after dark.
+- **Caregivers and Accessibility Users:** Parents with strollers, wheelchair users, and older adults who require ice-free, well-lit paths.
+- **Local Communities:** Neighbors who report, confirm, or clear hazards in real time.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    U[User Browser] -->|HTTPS| A[AWS Amplify\nNext.js + Tailwind]
-    A -->|REST / JSON| G[Amazon API Gateway\nHTTP API]
-    G -->|Invoke| L[AWS Lambda\nPython 3.12]
-    L -->|Read / Write + TTL| D[(Amazon DynamoDB\nFrostRouteHazards)]
-    L -->|Tool Calls| S[Strands Agents\nWinter Walk Concierge]
+    U[User Browser] -->|HTTPS| A[AWS Amplify - Next.js]
+    A -->|REST / JSON| G[Amazon API Gateway - HTTP API]
+    G -->|Invoke| L[AWS Lambda - Python 3.12]
+    L -->|Read / Write + TTL| D[(Amazon DynamoDB - FrostRouteHazards)]
+    L -->|Tool Calls| S[Strands Agents - Walk Assistant]
 ```
 
----
+## Tech Stack
 
-## 🛠️ Tech Stack
 - **Frontend:** Next.js (App Router), React, TypeScript, Tailwind CSS
 - **Hosting:** AWS Amplify
-- **API & Compute:** Amazon API Gateway (HTTP API v2) + AWS Lambda (Python 3.12)
-- **Database:** Amazon DynamoDB (with `ttl` Time-to-Live enabled)
+- **API & Compute:** Amazon API Gateway (HTTP API v2), AWS Lambda (Python 3.12)
+- **Database:** Amazon DynamoDB (with `ttl` attribute enabled)
 - **AI Agent:** Strands Agents (`backend/src/agent.py`)
 - **Infrastructure as Code:** AWS SAM (`backend/template.yaml`)
 
----
-
-## 🧮 Algorithms
+## Algorithms
 
 ### 1. Recency-Weighted Hazard Confidence
-Each hazard's confidence score $C \in [0, 1]$ decays exponentially with age $\Delta t$ (half-life $T_{1/2} = 5400\text{ s}$ / 90 minutes) and scales with neighbor confirmations $k$:
+
+Each hazard's confidence score $C \in [0, 1]$ decays exponentially with age $\Delta t$ (half-life $T_{1/2} = 5400\text{ s}$, or 90 minutes) and scales with neighbor confirmations $k$:
 
 $$C = \min\left(1.0,\; 2^{-\Delta t / T_{1/2}} \cdot \min(1.0,\; 0.55 + 0.15(k - 1))\right)$$
 
-Cleared hazards immediately drop to $C = 0$.
+Hazards marked as cleared immediately drop to $C = 0$.
 
 ### 2. Safe-Path Routing (Weighted Dijkstra)
+
 - **Fastest Route:** Uniform edge cost ($1.0$ per block).
-- **Recommended Safe Walk:** Edge cost $= 1.0 + \text{severity}(\text{type}) \times C$, where severity weights are `black_ice: 10.0`, `unshoveled: 6.0`, `unlit: 4.0`, `slush: 3.0`.
+- **Recommended Safe Walk:** Edge cost $= 1.0 + \text{severity}(\text{type}) \times C$, where severity weights are `black_ice: 10.0`, `unshoveled: 6.0`, `unlit: 4.0`, and `slush: 3.0`.
 
----
-
-## 📁 Project Structure
+## Project Structure
 
 ```text
 frost-route/
@@ -74,36 +80,44 @@ frost-route/
 │   ├── template.yaml           # AWS SAM template (API Gateway, Lambda, DynamoDB)
 │   └── src/
 │       ├── app.py              # Lambda handler, DynamoDB integration, Dijkstra & decay logic
-│       ├── agent.py            # Strands Agents Winter Walk Concierge
+│       ├── agent.py            # Strands Agents Winter Walk Assistant
 │       ├── local_server.py     # Local HTTP wrapper for development
 │       └── requirements.txt    # Python dependencies
 ├── frontend/
 │   ├── app/
-│   │   ├── page.tsx            # Interactive map, route comparison, hazard feed & AI assistant
-│   │   ├── layout.tsx          # App layout
+│   │   ├── page.tsx            # Interactive map, route comparison, hazard feed, and assistant
+│   │   ├── layout.tsx          # Root layout
 │   │   └── globals.css         # Tailwind CSS styles
 │   ├── next.config.ts          # Next.js configuration
 │   └── package.json            # Node dependencies
 └── README.md
 ```
 
----
+## Getting Started
 
-## 🚀 Implementation & Deployment
+### Prerequisites
 
-### Local Development
-1. **Start Backend:**
+- Python 3.12+
+- Node.js 18+ and npm
+
+### Run Locally
+
+1. Start the local backend API (runs on `http://localhost:3001`):
    ```bash
    python3 backend/src/local_server.py
    ```
-2. **Start Frontend:**
+2. Start the Next.js frontend (runs on `http://localhost:3000`):
    ```bash
-   cd frontend && npm install && npm run dev
+   cd frontend
+   npm install
+   npm run dev
    ```
-   Open `http://localhost:3000`.
 
-### AWS Cloud Deployment (`ap-south-1`)
+## Deployment
+
+Deployed on AWS (`ap-south-1`):
+
 1. **DynamoDB:** Create table `FrostRouteHazards` with partition key `id` (`String`) and enable TTL on `ttl`.
-2. **Lambda:** Deploy `backend/src/app.py` and `backend/src/agent.py` to `frost-route-api` (Python 3.12) with `HAZARDS_TABLE=FrostRouteHazards`.
+2. **Lambda:** Deploy `backend/src/app.py` and `backend/src/agent.py` to `frost-route-api` (Python 3.12) with environment variable `HAZARDS_TABLE=FrostRouteHazards`.
 3. **API Gateway:** Create an HTTP API routing `GET /hazards`, `POST /hazards`, `POST /hazards/{id}/confirm`, `POST /hazards/{id}/clear`, `POST /route`, and `POST /ask` to `frost-route-api` with CORS enabled.
-4. **AWS Amplify:** Connect this GitHub repository (`main` branch, root directory `frontend`) with `NEXT_PUBLIC_API_URL` set to the API Gateway Invoke URL.
+4. **AWS Amplify:** Connect this repository (`main` branch, root directory `frontend`) with `NEXT_PUBLIC_API_URL` set to the API Gateway Invoke URL.
