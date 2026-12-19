@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FrostRoute - Safe Winter Walk & Accessibility Navigator
+
+Globals:
+  Function:
+    Timeout: 10
+    Runtime: python3.12
+    Environment:
+      Variables:
+        HAZARDS_TABLE: !Ref HazardsTable
+
+Resources:
+  HazardsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FrostRouteHazards
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  FrostRouteApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type'"
+        AllowOrigin: "'*'"
+
+  FrostRouteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HazardsTable
+      Events:
+        GetHazards:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /hazards
+            Method: get
+        CreateHazard:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /hazards
+            Method: post
+        ConfirmHazard:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /hazards/{id}/confirm
+            Method: post
+        ClearHazard:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /hazards/{id}/clear
+            Method: post
+        ComputeRoute:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /route
+            Method: post
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${FrostRouteApi}.execute-api.${AWS::Region}.amazonaws.com/prod/"
