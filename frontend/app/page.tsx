@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AwsInspector, type ApiTraceEntry } from "./components/AwsInspector";
 import { DecayCurve } from "./components/DecayCurve";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { InsightsModal, type AnalyticsData } from "./components/InsightsModal";
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -12,11 +13,14 @@ import {
   LampIcon,
   LayersIcon,
   MoonIcon,
+  PlayIcon,
   PlusIcon,
   RadarIcon,
   RefreshIcon,
   ShareIcon,
+  ShieldIcon,
   SnowflakeBrandIcon,
+  StopIcon,
   SunIcon,
   SwapIcon,
   WalkIcon,
@@ -32,6 +36,7 @@ import {
   formatDuration,
   formatOffsetLabel,
   getPlaceName,
+  type EnvironmentInfo,
   type Hazard,
   type HazardType,
   type RouteComparison,
@@ -41,7 +46,7 @@ import {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
-type FeedFilter = "active" | "cleared" | "all";
+type FeedFilter = "active" | "crew" | "cleared" | "all";
 type ScenarioId = "market_rush" | "black_ice_storm" | "after_dark_outage" | "all_cleared";
 
 const SCENARIOS: { id: ScenarioId; label: string }[] = [
@@ -53,6 +58,14 @@ const SCENARIOS: { id: ScenarioId; label: string }[] = [
 
 const RADIUS_OPTIONS: (number | null)[] = [null, 360, 600, 900];
 const TYPE_FILTERS: (HazardType | "all")[] = ["all", "black_ice", "unshoveled", "unlit", "slush"];
+
+interface SavedTrip {
+  id: string;
+  label: string;
+  startIdx: number;
+  endIdx: number;
+  profile: WalkProfile;
+}
 
 const GRID_ORIGIN_LAT = 43.656;
 const GRID_ORIGIN_LON = -79.386;
@@ -68,6 +81,10 @@ export default function Home() {
   const [fastest, setFastest] = useState<RouteInfo | null>(null);
   const [safest, setSafest] = useState<RouteInfo | null>(null);
   const [comparison, setComparison] = useState<RouteComparison | null>(null);
+  const [environment, setEnvironment] = useState<EnvironmentInfo | null>(null);
+
+  const [walkActive, setWalkActive] = useState(false);
+  const [walkStep, setWalkStep] = useState(0);
 
   const [startIdx, setStartIdx] = useState(0);
   const [endIdx, setEndIdx] = useState(4);
@@ -79,8 +96,12 @@ export default function Home() {
 
   const [showFastest, setShowFastest] = useState(true);
   const [showSafest, setShowSafest] = useState(true);
+  const [showShelters, setShowShelters] = useState(false);
   const [showDirections, setShowDirections] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [savedTrips, setSavedTrips] = useState<SavedTrip[]>([]);
   const [traces, setTraces] = useState<ApiTraceEntry[]>([]);
 
   const [selectedCell, setSelectedCell] = useState<[number, number] | null>(null);
@@ -152,6 +173,7 @@ export default function Home() {
       setSafest(rData.safest || null);
       setComparison(rData.comparison || null);
       setStorageMode(hData.storageMode || null);
+      setEnvironment(hData.environment || null);
       setApiOnline(true);
     } catch (err) {
       console.error("Failed to fetch FrostRoute data:", err);
@@ -191,6 +213,7 @@ export default function Home() {
         setSafest(rData.safest || null);
         setComparison(rData.comparison || null);
         setStorageMode(hData.storageMode || null);
+        setEnvironment(hData.environment || null);
         setApiOnline(true);
       } catch (err) {
         if (!active) return;
@@ -209,12 +232,64 @@ export default function Home() {
       if (e.key === "Escape") {
         setSelectedCell(null);
         setInspectorOpen(false);
+        setInsightsOpen(false);
         setAssistantOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Load saved favorite trips from localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("frostroute:savedTrips");
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedTrip[];
+        if (Array.isArray(parsed)) {
+          queueMicrotask(() => setSavedTrips(parsed.slice(0, 4)));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const openInsights = async () => {
+    setInsightsOpen(true);
+    try {
+      const s = PLACES[startIdx].coords;
+      const e = PLACES[endIdx].coords;
+      const res = await tracedFetch(
+        `/analytics?offsetSec=${offsetSec}&sx=${s[0]}&sy=${s[1]}&ex=${e[0]}&ey=${e[1]}`
+      );
+      if (res.ok) {
+        setAnalytics(await res.json());
+      }
+    } catch {
+      // Leave null if offline
+    }
+  };
+
+  const saveCurrentTrip = () => {
+    const id = `${startIdx}-${endIdx}-${profile}`;
+    if (savedTrips.some((t) => t.id === id)) {
+      showToast("Trip already saved");
+      return;
+    }
+    const shortProfile = profile === "senior_night" ? "Night" : profile === "stroller" ? "Stroller" : "Std";
+    const next: SavedTrip[] = [
+      { id, label: `${PLACES[startIdx].label.split(" ")[0]}→${PLACES[endIdx].label.split(" ")[0]} · ${shortProfile}`, startIdx, endIdx, profile },
+      ...savedTrips,
+    ].slice(0, 4);
+    setSavedTrips(next);
+    try {
+      localStorage.setItem("frostroute:savedTrips", JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+    showToast("Saved trip shortcut");
+  };
 
   const selectProfile = (next: WalkProfile) => {
     setProfile(next);
@@ -357,12 +432,72 @@ export default function Home() {
     }
   };
 
+  // Live Walk Simulator loop (steps walker block-by-block along safest path)
+  useEffect(() => {
+    if (!walkActive || !safest?.path || safest.path.length < 2) return;
+    const maxStep = safest.path.length - 1;
+    const timer = setInterval(() => {
+      setWalkStep((prev) => {
+        if (prev >= maxStep) {
+          setWalkActive(false);
+          showToast(`Arrived safely at ${PLACES[endIdx].label}`);
+          return maxStep;
+        }
+        return prev + 1;
+      });
+    }, 1150);
+    return () => clearInterval(timer);
+  }, [walkActive, safest, endIdx, showToast]);
+
+  const toggleWalkSim = () => {
+    if (walkActive) {
+      setWalkActive(false);
+      return;
+    }
+    if (!safest?.path || safest.path.length < 2) return;
+    setWalkStep(0);
+    setWalkActive(true);
+    showToast("Live walk preview started");
+  };
+
+  const copyCheckIn = async () => {
+    if (!safest?.path || safest.path.length === 0) return;
+    const idx = Math.min(walkStep, safest.path.length - 1);
+    const [cx, cy] = safest.path[idx];
+    const remainingSteps = Math.max(0, safest.path.length - 1 - idx);
+    const remainingMin = Math.max(
+      1,
+      Math.round(((safest.estimatedMinutes || 10) * remainingSteps) / Math.max(1, safest.steps))
+    );
+    const msg = `FrostRoute Check-In: Walking from ${PLACES[startIdx].label} to ${PLACES[endIdx].label} (${safest.safetyScore}% safe). Currently at ${getPlaceName(cx, cy)}, ~${remainingSteps === 0 ? 0 : remainingMin} min left.`;
+    try {
+      await navigator.clipboard.writeText(msg);
+      showToast("Copied live safety check-in message");
+    } catch {
+      showToast("Clipboard unavailable");
+    }
+  };
+
   const activeHazards = hazards.filter((h) => !h.cleared && h.confidence > 0.05);
+  const crewHazards = [...activeHazards].sort(
+    (a, b) => (b.priorityScore ?? 0) - (a.priorityScore ?? 0)
+  );
   const clearedHazards = hazards.filter((h) => h.cleared || h.confidence <= 0.05);
   const tabHazards =
-    feedFilter === "active" ? activeHazards : feedFilter === "cleared" ? clearedHazards : hazards;
+    feedFilter === "active"
+      ? activeHazards
+      : feedFilter === "crew"
+      ? crewHazards
+      : feedFilter === "cleared"
+      ? clearedHazards
+      : hazards;
   const visibleHazards =
     typeFilter === "all" ? tabHazards : tabHazards.filter((h) => h.type === typeFilter);
+
+  const walkerCoords: [number, number] | null =
+    walkActive && safest?.path && safest.path.length > 0
+      ? safest.path[Math.min(walkStep, safest.path.length - 1)]
+      : null;
 
   const glass = nightMode
     ? "bg-[#0F172A]/82 border-slate-700/75 text-slate-100 shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
@@ -393,8 +528,42 @@ export default function Home() {
             hoveredHazardId={hoveredHazardId}
             radiusM={radiusM}
             nightMode={nightMode}
+            walkerCoords={walkerCoords}
+            environment={environment}
+            showShelters={showShelters}
           />
         </div>
+
+        {/* Live Turn-by-Turn Guidance Banner during Walk Simulation */}
+        {walkActive && safest && (
+          <div className="fixed top-[72px] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,420px)] animate-panel-rise">
+            <div className="rounded-2xl bg-[#0B6E7F] text-white px-4 py-3 shadow-2xl border border-white/20 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-100">
+                  Live Walk · Step {Math.min(walkStep + 1, safest.directions?.length ?? 1)} / {safest.directions?.length ?? 1}
+                </span>
+                <button
+                  onClick={copyCheckIn}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-semibold transition"
+                >
+                  <ShieldIcon className="w-3 h-3" />
+                  Check-In
+                </button>
+              </div>
+              <div className="text-xs font-semibold leading-snug">
+                {safest.directions?.[Math.min(walkStep, (safest.directions?.length ?? 1) - 1)] || "Walking safely…"}
+              </div>
+              <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-white transition-all duration-500"
+                  style={{
+                    width: `${Math.min(100, Math.round(((walkStep + 1) / Math.max(1, safest.path.length)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Toast notification */}
         {toast && (
@@ -485,6 +654,17 @@ export default function Home() {
                 }`}
               >
                 {nightMode ? <SunIcon className="w-4 h-4" /> : <MoonIcon className="w-4 h-4" />}
+              </button>
+
+              <button
+                onClick={openInsights}
+                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                  nightMode
+                    ? "bg-slate-800 border-slate-700 text-slate-100 hover:border-cyan-400/50"
+                    : "bg-white/90 border-slate-200 text-slate-800 hover:border-[#0B6E7F]/50"
+                }`}
+              >
+                Insights
               </button>
 
               <button
@@ -587,16 +767,47 @@ export default function Home() {
                 <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${muted}`}>
                   Route
                 </span>
-                <button
-                  onClick={swapPlaces}
-                  className={`flex items-center gap-1 text-[11px] font-medium transition ${
-                    nightMode ? "text-slate-300 hover:text-cyan-300" : "text-slate-500 hover:text-[#0B6E7F]"
-                  }`}
-                >
-                  <SwapIcon className="w-3.5 h-3.5" />
-                  Swap
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    onClick={saveCurrentTrip}
+                    className={`text-[11px] font-medium transition ${
+                      nightMode ? "text-slate-300 hover:text-cyan-300" : "text-slate-500 hover:text-[#0B6E7F]"
+                    }`}
+                  >
+                    + Save
+                  </button>
+                  <button
+                    onClick={swapPlaces}
+                    className={`flex items-center gap-1 text-[11px] font-medium transition ${
+                      nightMode ? "text-slate-300 hover:text-cyan-300" : "text-slate-500 hover:text-[#0B6E7F]"
+                    }`}
+                  >
+                    <SwapIcon className="w-3.5 h-3.5" />
+                    Swap
+                  </button>
+                </div>
               </div>
+              {savedTrips.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {savedTrips.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => {
+                        setStartIdx(t.startIdx);
+                        setEndIdx(t.endIdx);
+                        selectProfile(t.profile);
+                      }}
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-mono transition ${
+                        nightMode
+                          ? "bg-slate-800/80 border-slate-700 text-slate-300 hover:border-cyan-400"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:border-[#0B6E7F] hover:text-[#0B6E7F]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="flex items-center gap-2">
                   <span className="w-5 h-5 rounded-full bg-[#0B6E7F] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
@@ -736,23 +947,37 @@ export default function Home() {
               )}
 
               {/* Action row */}
-              <div className="flex items-center justify-between pt-2 border-t border-current/10 text-[11px]">
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-current/10 text-[11px]">
                 <button
-                  onClick={() => setShowDirections((v) => !v)}
-                  className={`font-semibold transition ${nightMode ? "text-cyan-300 hover:underline" : "text-[#0B6E7F] hover:underline"}`}
-                >
-                  {showDirections ? "Hide steps" : "Step-by-step"}
-                </button>
-                <button
-                  onClick={copySafeRoute}
-                  disabled={!safest}
-                  className={`inline-flex items-center gap-1 font-medium transition disabled:opacity-40 ${
-                    nightMode ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+                  onClick={toggleWalkSim}
+                  disabled={!safest || safest.steps === 0}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition disabled:opacity-40 ${
+                    walkActive
+                      ? "bg-[#D14334] text-white hover:bg-[#b5372a]"
+                      : "bg-[#0B6E7F] text-white hover:bg-[#095967]"
                   }`}
                 >
-                  <ShareIcon className="w-3 h-3" />
-                  Copy
+                  {walkActive ? <StopIcon className="w-3 h-3" /> : <PlayIcon className="w-3 h-3" />}
+                  {walkActive ? "Stop" : "Preview Walk"}
                 </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setShowDirections((v) => !v)}
+                    className={`font-semibold transition ${nightMode ? "text-cyan-300 hover:underline" : "text-[#0B6E7F] hover:underline"}`}
+                  >
+                    {showDirections ? "Hide" : "Steps"}
+                  </button>
+                  <button
+                    onClick={copySafeRoute}
+                    disabled={!safest}
+                    className={`inline-flex items-center gap-1 font-medium transition disabled:opacity-40 ${
+                      nightMode ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <ShareIcon className="w-3 h-3" />
+                    Copy
+                  </button>
+                </div>
               </div>
 
               {showDirections && safest?.directions && (
@@ -801,6 +1026,20 @@ export default function Home() {
                   }`}
                 >
                   Fast
+                </button>
+                <button
+                  onClick={() => setShowShelters((v) => !v)}
+                  aria-pressed={showShelters}
+                  title="Toggle warm indoor shelters"
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                    showShelters
+                      ? "bg-amber-500 text-white"
+                      : nightMode
+                      ? "bg-slate-900 text-slate-400"
+                      : "bg-white text-slate-400"
+                  }`}
+                >
+                  Warm
                 </button>
               </div>
             </div>
@@ -890,10 +1129,11 @@ export default function Home() {
                 </span>
               </div>
 
-              <div className={`grid grid-cols-3 gap-1 p-0.5 rounded-xl border ${subtleBg}`}>
+              <div className={`grid grid-cols-4 gap-1 p-0.5 rounded-xl border ${subtleBg}`}>
                 {(
                   [
                     { id: "active", label: "Active" },
+                    { id: "crew", label: "Crew" },
                     { id: "cleared", label: "Cleared" },
                     { id: "all", label: "All" },
                   ] as { id: FeedFilter; label: string }[]
@@ -901,7 +1141,7 @@ export default function Home() {
                   <button
                     key={tab.id}
                     onClick={() => setFeedFilter(tab.id)}
-                    className={`py-1 rounded-lg text-[11px] font-semibold transition ${
+                    className={`py-1 rounded-lg text-[10.5px] font-semibold transition ${
                       feedFilter === tab.id
                         ? nightMode
                           ? "bg-slate-900 text-white shadow-sm"
@@ -972,6 +1212,19 @@ export default function Home() {
                               <HazardGlyph type={h.type} className="w-2.5 h-2.5" />
                               {meta.shortLabel}
                             </span>
+                            {feedFilter === "crew" && h.priorityTier && h.priorityTier !== "Done" && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold ${
+                                  h.priorityTier === "P1"
+                                    ? "bg-rose-500/15 text-rose-500"
+                                    : h.priorityTier === "P2"
+                                    ? "bg-amber-500/15 text-amber-600"
+                                    : "bg-slate-500/15 text-slate-500"
+                                }`}
+                              >
+                                {h.priorityTier} · {h.priorityScore}
+                              </span>
+                            )}
                             <span className={`text-[10px] font-mono ${muted}`}>
                               {formatAge(h.ageSeconds)}
                             </span>
@@ -1020,7 +1273,7 @@ export default function Home() {
                             className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-[#0B6E7F]/12 hover:bg-[#0B6E7F] text-[#0B6E7F] hover:text-white border border-[#0B6E7F]/25 text-[10.5px] font-semibold transition disabled:opacity-50"
                           >
                             <CheckIcon className="w-3 h-3" />
-                            Cleared
+                            {feedFilter === "crew" ? "Dispatch Salt" : "Cleared"}
                           </button>
                         </div>
                       )}
@@ -1087,6 +1340,15 @@ export default function Home() {
           originLatLon={gridToLatLon(PLACES[startIdx].coords[0], PLACES[startIdx].coords[1])}
           apiUrl={API_URL}
           storageMode={storageMode}
+        />
+
+        <InsightsModal
+          open={insightsOpen}
+          onClose={() => setInsightsOpen(false)}
+          analytics={analytics}
+          hazards={hazards}
+          nightMode={nightMode}
+          routeLabel={`${PLACES[startIdx].label} → ${PLACES[endIdx].label}`}
         />
       </div>
     </ErrorBoundary>

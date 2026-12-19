@@ -24,7 +24,17 @@ interface NeighborhoodMapProps {
   hoveredHazardId?: string | null;
   radiusM?: number | null;
   nightMode?: boolean;
+  walkerCoords?: [number, number] | null;
+  environment?: { tempC: number; refreezeRisk: string; visibility: string; crewStatus: string } | null;
+  showShelters?: boolean;
 }
+
+const WARM_SHELTERS: { coords: [number, number]; label: string; detail: string }[] = [
+  { coords: [0, 0], label: "Market Warming Pavilion", detail: "Heated · Step-free" },
+  { coords: [2, 2], label: "Town Square Lobby", detail: "Indoor seating · Accessible" },
+  { coords: [4, 0], label: "Oakridge Clinic Atrium", detail: "24/7 refuge · Ramp" },
+  { coords: [4, 4], label: "Central Station Hall", detail: "Heated concourse · Lift" },
+];
 
 const PAD_X = 96;
 const PAD_Y = 70;
@@ -66,6 +76,9 @@ export function NeighborhoodMap({
   hoveredHazardId,
   radiusM = null,
   nightMode = false,
+  walkerCoords = null,
+  environment = null,
+  showShelters = false,
 }: NeighborhoodMapProps) {
   const [hoveredCell, setHoveredCell] = useState<[number, number] | null>(null);
 
@@ -572,7 +585,64 @@ export function NeighborhoodMap({
             );
           })
         )}
+        {/* Warm Indoor Shelters & Accessible Rest Stops Layer */}
+        {showShelters && (
+          <g className="pointer-events-none">
+            {WARM_SHELTERS.map((s) => (
+              <g key={s.label} transform={`translate(${toX(s.coords[0]) + 18}, ${toY(s.coords[1]) - 18})`} filter="url(#softShadow)">
+                <rect x="-10" y="-10" width="20" height="20" rx="6" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="2" />
+                <path
+                  d="M-4 2.5 0 -2l4 4.5M-3 2.5v3h6v-3"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <title>{`${s.label} — ${s.detail}`}</title>
+              </g>
+            ))}
+          </g>
+        )}
+
+        {/* Live Animated Walker Avatar during Preview Walk */}
+        {walkerCoords && (
+          <g
+            transform={`translate(${toX(walkerCoords[0]) - 2}, ${toY(walkerCoords[1]) - 2})`}
+            className="pointer-events-none"
+            style={{ transition: "transform 650ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+          >
+            <circle r="19" fill={palette.safeLine} opacity="0.28" className="animate-pulse-ring" />
+            <circle r="10.5" fill={palette.safeLine} stroke="#FFFFFF" strokeWidth="3" filter="url(#softShadow)" />
+            <circle r="3.5" fill="#FFFFFF" />
+          </g>
+        )}
       </svg>
+
+      {/* Top-Left Live Freeze-Risk Telemetry Pill */}
+      {environment && (
+        <div
+          className={`pointer-events-none hidden sm:flex items-center gap-2 absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-mono border backdrop-blur-md shadow-sm ${
+            nightMode
+              ? "bg-[#0F172A]/82 border-slate-700/80 text-slate-200"
+              : "bg-white/88 border-slate-200/90 text-slate-700"
+          }`}
+        >
+          <span className="font-bold">{environment.tempC > 0 ? `+${environment.tempC}` : environment.tempC}°C</span>
+          <span className="opacity-35">·</span>
+          <span
+            className={
+              environment.refreezeRisk === "Severe"
+                ? "text-rose-500 font-semibold"
+                : environment.refreezeRisk === "High"
+                ? "text-amber-500 font-semibold"
+                : "text-emerald-600 font-semibold"
+            }
+          >
+            Refreeze: {environment.refreezeRisk}
+          </span>
+        </div>
+      )}
 
       {/* Floating Inspector Pill when hovering an intersection */}
       {inspectCell && (

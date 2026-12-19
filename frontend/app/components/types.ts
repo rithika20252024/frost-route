@@ -17,6 +17,15 @@ export interface Hazard {
   createdAt?: number;
   ageSeconds?: number;
   ttlRemainingSec?: number;
+  priorityScore?: number;
+  priorityTier?: "P1" | "P2" | "P3" | "Done";
+}
+
+export interface EnvironmentInfo {
+  tempC: number;
+  refreezeRisk: string;
+  visibility: string;
+  crewStatus: string;
 }
 
 export interface EncounteredHazardSummary {

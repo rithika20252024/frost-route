@@ -159,8 +159,10 @@ def _seed_local_hazards(force: bool = False):
 
 def _load_scenario(scenario: str) -> bool:
     """Load curated multi-hazard scenarios for instant 3-minute hackathon demos."""
+    global _CURRENT_SCENARIO
     now = int(time.time())
     if scenario == "market_rush":
+        _CURRENT_SCENARIO = "market_rush"
         _seed_local_hazards(force=True)
         return True
 
@@ -308,8 +310,10 @@ def _load_scenario(scenario: str) -> bool:
 
     selected = presets.get(scenario)
     if not selected:
+        _CURRENT_SCENARIO = "market_rush"
         _seed_local_hazards(force=True)
         return False
+    _CURRENT_SCENARIO = scenario
     for item in selected:
         _LOCAL_HAZARDS[item["id"]] = item
     return True
@@ -373,12 +377,38 @@ def compute_confidence(hazard: dict, now: int | None = None) -> float:
     return compute_confidence_breakdown(hazard, now)["confidence"]
 
 
+# Simulated winter weather context per demo scenario
+SCENARIO_ENV = {
+    "market_rush": {"tempC": -2.4, "refreezeRisk": "High", "visibility": "Dusk", "crewStatus": "2 crews en route"},
+    "black_ice_storm": {"tempC": -4.8, "refreezeRisk": "Severe", "visibility": "Freezing rain", "crewStatus": "All crews deployed"},
+    "after_dark_outage": {"tempC": -3.1, "refreezeRisk": "High", "visibility": "Dark · Outage", "crewStatus": "Utility + salt notified"},
+    "all_cleared": {"tempC": 1.2, "refreezeRisk": "Low", "visibility": "Clear", "crewStatus": "Standby"},
+}
+
+_CURRENT_SCENARIO = "market_rush"
+
+
+def _compute_priority_score(item: dict, confidence: float) -> int:
+    """Compute 0-100 municipal dispatch priority combining severity, confidence, confirmations, and hub proximity."""
+    if item.get("cleared") or confidence <= 0.05:
+        return 0
+    sev = HAZARD_SEVERITY.get(item.get("type", "slush"), 4.0) / 10.0  # 0.3..1.0
+    confs = min(1.0, int(item.get("confirmations", 1)) / 4.0)
+    x, y = int(item.get("x", 0)), int(item.get("y", 0))
+    # Higher impact near landmarks (Holiday Market, Town Square, Central Station, Clinic, Park)
+    hub_bonus = 1.0 if (x, y) in LANDMARKS else 0.72 if x == 0 or y == 4 or x == 4 else 0.55
+    score = (0.48 * sev + 0.30 * confidence + 0.12 * confs + 0.10 * hub_bonus) * 100
+    return max(10, min(100, int(round(score))))
+
+
 def _enrich_hazard(item: dict, now: int) -> dict:
     x, y = int(item.get("x", 0)), int(item.get("y", 0))
     lat, lon = _grid_to_latlon(x, y)
     updated_at = int(item.get("updatedAt", item.get("createdAt", now)))
     ttl = int(item.get("ttl", now + DEFAULT_TTL_SEC))
     breakdown = compute_confidence_breakdown(item, now)
+    priority_score = _compute_priority_score(item, breakdown["confidence"])
+    priority_tier = "P1" if priority_score >= 70 else "P2" if priority_score >= 45 else "P3" if priority_score > 0 else "Done"
     return {
         **item,
         "x": x,
@@ -389,6 +419,8 @@ def _enrich_hazard(item: dict, now: int) -> dict:
         "confidence": breakdown["confidence"],
         "decayFactor": breakdown["decayFactor"],
         "confirmationBoost": breakdown["confirmationBoost"],
+        "priorityScore": priority_score,
+        "priorityTier": priority_tier,
         "ageSeconds": max(0, now - updated_at),
         "ttlRemainingSec": max(0, ttl - now),
     }
@@ -620,6 +652,55 @@ def _handle_request(event, context=None):
     if method == "OPTIONS":
         return _response(200, {"ok": True})
 
+    if method == "GET" and path == "/analytics":
+        offset_sec = max(0, min(86400, _safe_int(params.get("offsetSec", 0), 0)))
+        start = (max(0, min(GRID_SIZE - 1, _safe_int(params.get("sx", 0), 0))), max(0, min(GRID_SIZE - 1, _safe_int(params.get("sy", 0), 0))))
+        end = (max(0, min(GRID_SIZE - 1, _safe_int(params.get("ex", 4), 4))), max(0, min(GRID_SIZE - 1, _safe_int(params.get("ey", 4), 4))))
+        hazards = _list_hazards(offset_sec=offset_sec)
+        active = [h for h in hazards if not h.get("cleared") and h.get("confidence", 0) > 0.05]
+        by_type = {t: 0 for t in HAZARD_SEVERITY}
+        by_tier = {"P1": 0, "P2": 0, "P3": 0}
+        for h in active:
+            if h["type"] in by_type:
+                by_type[h["type"]] += 1
+            tier = h.get("priorityTier")
+            if tier in by_tier:
+                by_tier[tier] += 1
+        avg_conf = round(sum(h["confidence"] for h in active) / len(active), 2) if active else 0.0
+
+        profile_matrix = {}
+        for prof in WALK_PROFILES:
+            p_path, _, p_hits = _dijkstra(start, end, hazards, avoid_hazards=True, profile=prof)
+            profile_matrix[prof] = _summarize_route(p_path, p_hits, prof)
+        f_path, _, f_hits = _dijkstra(start, end, hazards, avoid_hazards=False, profile="standard")
+        fastest_summary = _summarize_route(f_path, f_hits, "standard")
+
+        return _response(
+            200,
+            {
+                "activeCount": len(active),
+                "clearedCount": len(hazards) - len(active),
+                "averageConfidence": avg_conf,
+                "byType": by_type,
+                "byTier": by_tier,
+                "fastest": {
+                    "safetyScore": fastest_summary["safetyScore"],
+                    "estimatedMinutes": fastest_summary["estimatedMinutes"],
+                    "hazardsEncountered": fastest_summary["hazardsEncountered"],
+                },
+                "profiles": {
+                    k: {
+                        "safetyScore": v["safetyScore"],
+                        "estimatedMinutes": v["estimatedMinutes"],
+                        "lightingPct": v["lightingPct"],
+                        "clearSurfacePct": v["clearSurfacePct"],
+                        "hazardsEncountered": v["hazardsEncountered"],
+                    }
+                    for k, v in profile_matrix.items()
+                },
+            },
+        )
+
     if method == "GET" and path == "/hazards":
         offset_sec = max(0, min(86400, _safe_int(params.get("offsetSec", 0), 0)))
         near_lat = _safe_float(params.get("nearLat"))
@@ -638,6 +719,8 @@ def _handle_request(event, context=None):
                 "simulatedOffsetSec": offset_sec,
                 "storageMode": "dynamodb" if using_ddb else "local_memory",
                 "geoEngine": "haversine_in_lambda",
+                "scenario": _CURRENT_SCENARIO,
+                "environment": SCENARIO_ENV.get(_CURRENT_SCENARIO, SCENARIO_ENV["market_rush"]),
             },
         )
 

@@ -50,6 +50,12 @@ Resources:
             RestApiId: !Ref FrostRouteApi
             Path: /hazards
             Method: get
+        GetAnalytics:
+          Type: Api
+          Properties:
+            RestApiId: !Ref FrostRouteApi
+            Path: /analytics
+            Method: get
         CreateHazard:
           Type: Api
           Properties:

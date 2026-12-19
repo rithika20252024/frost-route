@@ -168,6 +168,38 @@ class FrostRouteBackendTests(unittest.TestCase):
         status, _ = invoke("GET", "/nonexistent-endpoint")
         self.assertEqual(status, 404)
 
+    def test_municipal_priority_and_environment_telemetry(self):
+        status, data = invoke("GET", "/hazards")
+        self.assertEqual(status, 200)
+        self.assertIn("environment", data)
+        self.assertIn("tempC", data["environment"])
+        self.assertIn("refreezeRisk", data["environment"])
+        top = data["hazards"][0]
+        self.assertGreaterEqual(top["priorityScore"], 45)
+        self.assertIn(top["priorityTier"], ("P1", "P2", "P3"))
+
+        invoke("POST", "/demo/scenario", {"scenario": "black_ice_storm"})
+        _, storm = invoke("GET", "/hazards")
+        self.assertEqual(storm["environment"]["refreezeRisk"], "Severe")
+
+    def test_three_distinct_routes_on_market_rush(self):
+        invoke("POST", "/demo/scenario", {"scenario": "market_rush"})
+        paths = {}
+        for prof in ("standard", "stroller", "senior_night"):
+            _, res = invoke("POST", "/route", {"start": [0, 0], "end": [4, 4], "profile": prof})
+            paths[prof] = res["safest"]["path"]
+        self.assertEqual(len({json.dumps(p) for p in paths.values()}), 3)
+
+    def test_analytics_endpoint_returns_profile_matrix(self):
+        invoke("POST", "/demo/scenario", {"scenario": "market_rush"})
+        status, data = invoke("GET", "/analytics?sx=0&sy=0&ex=4&ey=4")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(data["activeCount"], 1)
+        self.assertIn("black_ice", data["byType"])
+        self.assertIn("P1", data["byTier"])
+        self.assertEqual(set(data["profiles"].keys()), {"standard", "stroller", "senior_night"})
+        self.assertGreater(data["profiles"]["standard"]["safetyScore"], data["fastest"]["safetyScore"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
