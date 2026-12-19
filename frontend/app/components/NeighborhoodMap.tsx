@@ -23,21 +23,34 @@ interface NeighborhoodMapProps {
   showSafest: boolean;
   hoveredHazardId?: string | null;
   radiusM?: number | null;
+  nightMode?: boolean;
 }
 
-const PAD_X = 88;
-const PAD_Y = 72;
-const CELL = 112;
+const PAD_X = 96;
+const PAD_Y = 70;
+const CELL = 114;
 const MAP_W = PAD_X * 2 + CELL * 4;
 const MAP_H = PAD_Y * 2 + CELL * 4;
+const METERS_PER_CELL = 180;
 
 const toX = (gx: number) => PAD_X + gx * CELL;
 const toY = (gy: number) => PAD_Y + gy * CELL;
-const METERS_PER_CELL = 180;
+
+// Main well-lit arterial intersections (North St & Parkside corridor)
+const LIT_CORRIDOR: [number, number][] = [
+  [0, 0], [1, 0], [2, 0], [3, 0], [4, 0],
+  [4, 1], [4, 2], [4, 3], [4, 4],
+];
 
 function pathToPoints(path: [number, number][] | undefined, dx = 0, dy = 0): string {
   if (!path || path.length === 0) return "";
   return path.map(([gx, gy]) => `${toX(gx) + dx},${toY(gy) + dy}`).join(" ");
+}
+
+function getCalloutPoint(path: [number, number][] | undefined, bias = 0.48): [number, number] | null {
+  if (!path || path.length < 2) return null;
+  const idx = Math.min(path.length - 1, Math.max(1, Math.floor(path.length * bias)));
+  return [toX(path[idx][0]), toY(path[idx][1])];
 }
 
 export function NeighborhoodMap({
@@ -52,6 +65,7 @@ export function NeighborhoodMap({
   showSafest,
   hoveredHazardId,
   radiusM = null,
+  nightMode = false,
 }: NeighborhoodMapProps) {
   const [hoveredCell, setHoveredCell] = useState<[number, number] | null>(null);
 
@@ -65,353 +79,519 @@ export function NeighborhoodMap({
     }
   }
 
+  const palette = nightMode
+    ? {
+        bg: "transparent",
+        frame: "#0F172A",
+        frameStroke: "#1E293B",
+        block: "#162033",
+        blockStroke: "#24324A",
+        building: "#1E2D45",
+        buildingHi: "#263856",
+        park: "#122A2E",
+        parkStroke: "#1E454A",
+        pond: "#0E2D42",
+        plaza: "#1C2940",
+        roadCasing: "#0A101C",
+        road: "#243247",
+        roadCenter: "#334766",
+        streetText: "#94A3B8",
+        landmarkText: "#F1F5F9",
+        halo: "#0F172A",
+        safeLine: "#22B8CF",
+        safeCasing: "#0B1220",
+        fastLine: "#F87171",
+        fastCasing: "#0B1220",
+        nodeFill: "#1E293B",
+        nodeStroke: "#64748B",
+      }
+    : {
+        bg: "transparent",
+        frame: "#E4E9EE",
+        frameStroke: "#D2DAE2",
+        block: "#DCE2E8",
+        blockStroke: "#CBD4DD",
+        building: "#CFD7DF",
+        buildingHi: "#C4CDD6",
+        park: "#CFE1D4",
+        parkStroke: "#B4CEBC",
+        pond: "#BCD4E2",
+        plaza: "#E5E2D9",
+        roadCasing: "#CFD7E0",
+        road: "#FFFFFF",
+        roadCenter: "#E2E8F0",
+        streetText: "#5B6B7C",
+        landmarkText: "#0F172A",
+        halo: "#FFFFFF",
+        safeLine: "#0B6E7F",
+        safeCasing: "#FFFFFF",
+        fastLine: "#D14334",
+        fastCasing: "#FFFFFF",
+        nodeFill: "#FFFFFF",
+        nodeStroke: "#94A3B8",
+      };
+
   const inspectCell = hoveredCell || selectedCell;
   const inspectHazards = inspectCell ? activeByCell.get(`${inspectCell[0]},${inspectCell[1]}`) || [] : [];
 
+  const safeCallout = showSafest ? getCalloutPoint(safest?.path, 0.5) : null;
+  const fastCallout =
+    showFastest && fastest && safest && JSON.stringify(fastest.path) !== JSON.stringify(safest.path)
+      ? getCalloutPoint(fastest.path, 0.65)
+      : null;
+
   return (
-    <div className="relative flex flex-col h-full bg-[#EAE7DF] select-none">
-      {/* Subtle cartographic SVG canvas */}
-      <div className="relative flex-1 flex items-start justify-center overflow-hidden px-3 pt-2 pb-11 sm:px-4 sm:pt-3 sm:pb-12">
-        <svg
-          viewBox={`0 0 ${MAP_W} ${MAP_H}`}
-          className="w-full h-full max-h-[calc(100vh-9.5rem)] drop-shadow-[0_1px_0_rgba(20,28,36,0.04)]"
-          role="img"
-          aria-label="Interactive neighborhood winter walking map"
-        >
-          <defs>
-            <pattern id="parkHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="8" stroke="#BDD0BF" strokeWidth="1.2" />
-            </pattern>
-            <filter id="labelHalo" x="-20%" y="-20%" width="140%" height="140%">
-              <feMorphology in="SourceAlpha" operator="dilate" radius="2.5" result="dilated" />
-              <feFlood floodColor="#EAE7DF" result="bg" />
-              <feComposite in="bg" in2="dilated" operator="in" result="halo" />
-              <feMerge>
-                <feMergeNode in="halo" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
+    <div className="relative w-full h-full flex items-center justify-center overflow-hidden select-none">
+      <svg
+        viewBox={`0 0 ${MAP_W} ${MAP_H}`}
+        className="w-full h-full max-h-full transition-colors duration-300"
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="Interactive neighborhood winter walking map"
+      >
+        <defs>
+          <radialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.48" />
+            <stop offset="55%" stopColor="#F59E0B" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+          </radialGradient>
+          <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#0F172A" floodOpacity={nightMode ? "0.5" : "0.14"} />
+          </filter>
+          <filter id="labelHalo" x="-25%" y="-25%" width="150%" height="150%">
+            <feMorphology in="SourceAlpha" operator="dilate" radius="2.4" result="dilated" />
+            <feFlood floodColor={palette.halo} floodOpacity={nightMode ? "0.9" : "0.88"} result="bg" />
+            <feComposite in="bg" in2="dilated" operator="in" result="halo" />
+            <feMerge>
+              <feMergeNode in="halo" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <pattern id="parkLines" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
+            <line x1="0" y1="0" x2="0" y2="10" stroke={nightMode ? "#26555A" : "#AEC8B6"} strokeWidth="1.2" opacity="0.6" />
+          </pattern>
+        </defs>
 
-          {/* Outer map frame background */}
-          <rect x="0" y="0" width={MAP_W} height={MAP_H} fill="#EAE7DF" rx="8" />
+        {/* Map backdrop card */}
+        <rect
+          x="18"
+          y="12"
+          width={MAP_W - 36}
+          height={MAP_H - 24}
+          rx="18"
+          fill={palette.frame}
+          stroke={palette.frameStroke}
+          strokeWidth="1.2"
+          className="transition-colors duration-300"
+        />
 
-          {/* City blocks (4x4 interior quads between the 5x5 street grid) */}
-          {Array.from({ length: 4 }).map((_, by) =>
-            Array.from({ length: 4 }).map((__, bx) => {
-              const x = toX(bx) + 14;
-              const y = toY(by) + 14;
-              const s = CELL - 28;
-              const isPark = bx === 0 && by === 3; // Winter Park area
-              const isPlaza = (bx === 1 || bx === 2) && (by === 1 || by === 2);
-              const isMarket = bx === 0 && by === 0;
+        {/* City blocks */}
+        {Array.from({ length: 4 }).map((_, by) =>
+          Array.from({ length: 4 }).map((__, bx) => {
+            const x = toX(bx) + 16;
+            const y = toY(by) + 16;
+            const s = CELL - 32;
+            const isPark = bx === 0 && by === 3;
+            const isPlaza = bx === 1 && by === 1;
+            const isMarket = bx === 0 && by === 0;
 
-              return (
-                <g key={`blk-${bx}-${by}`}>
-                  <rect
-                    x={x}
-                    y={y}
-                    width={s}
-                    height={s}
-                    rx="4"
-                    fill={isPark ? "#D6E3D7" : isMarket ? "#E3DED2" : isPlaza ? "#DFDCD3" : "#E1DDD4"}
-                    stroke={isPark ? "#B8CEBA" : "#D4CFC4"}
-                    strokeWidth="1"
-                  />
-                  {isPark && (
-                    <>
-                      <rect x={x + 6} y={y + 6} width={s - 12} height={s - 12} rx="3" fill="url(#parkHatch)" opacity="0.55" />
-                      <circle cx={x + s * 0.3} cy={y + s * 0.35} r="8" fill="#AEC6B1" opacity="0.7" />
-                      <circle cx={x + s * 0.68} cy={y + s * 0.62} r="10" fill="#AEC6B1" opacity="0.6" />
-                    </>
-                  )}
-                  {!isPark && (
-                    <g fill="#D1CCC0" opacity="0.85">
-                      <rect x={x + 8} y={y + 8} width={s * 0.38} height={s * 0.32} rx="2" />
-                      <rect x={x + s * 0.54} y={y + 10} width={s * 0.36} height={s * 0.44} rx="2" />
-                      <rect x={x + 10} y={y + s * 0.52} width={s * 0.36} height={s * 0.36} rx="2" />
-                    </g>
-                  )}
-                </g>
-              );
-            })
-          )}
+            return (
+              <g key={`blk-${bx}-${by}`}>
+                <rect
+                  x={x}
+                  y={y}
+                  width={s}
+                  height={s}
+                  rx="7"
+                  fill={isPark ? palette.park : isPlaza ? palette.plaza : palette.block}
+                  stroke={isPark ? palette.parkStroke : palette.blockStroke}
+                  strokeWidth="1"
+                  className="transition-colors duration-300"
+                />
+                {isPark ? (
+                  <>
+                    <rect x={x + 4} y={y + 4} width={s - 8} height={s - 8} rx="5" fill="url(#parkLines)" />
+                    <ellipse cx={x + s * 0.6} cy={y + s * 0.56} rx="18" ry="12" fill={palette.pond} />
+                    <circle cx={x + s * 0.28} cy={y + s * 0.3} r="8" fill={nightMode ? "#1E4B48" : "#9EC1A9"} />
+                    <circle cx={x + s * 0.72} cy={y + s * 0.28} r="6.5" fill={nightMode ? "#1E4B48" : "#9EC1A9"} />
+                  </>
+                ) : isPlaza ? (
+                  <g>
+                    <circle cx={x + s / 2} cy={y + s / 2} r="20" fill={palette.building} opacity="0.7" />
+                    <circle cx={x + s / 2} cy={y + s / 2} r="10" fill={palette.pond} />
+                  </g>
+                ) : (
+                  <g>
+                    <rect
+                      x={x + 7}
+                      y={y + 7}
+                      width={s * 0.42}
+                      height={s * (isMarket ? 0.45 : 0.34)}
+                      rx="3"
+                      fill={palette.buildingHi}
+                    />
+                    <rect x={x + s * 0.55} y={y + 9} width={s * 0.36} height={s * 0.48} rx="3" fill={palette.building} />
+                    <rect x={x + 9} y={y + s * 0.55} width={s * 0.38} height={s * 0.34} rx="3" fill={palette.building} />
+                  </g>
+                )}
+              </g>
+            );
+          })
+        )}
 
-          {/* Street corridors — casing + roadbed */}
-          {Array.from({ length: 5 }).map((_, i) => (
-            <g key={`str-h-${i}`}>
-              <line x1={PAD_X - 24} y1={toY(i)} x2={MAP_W - PAD_X + 24} y2={toY(i)} stroke="#D2CDC1" strokeWidth="22" strokeLinecap="round" />
-              <line x1={PAD_X - 24} y1={toY(i)} x2={MAP_W - PAD_X + 24} y2={toY(i)} stroke="#F9F8F4" strokeWidth="18" strokeLinecap="round" />
-              <line x1={PAD_X - 18} y1={toY(i)} x2={MAP_W - PAD_X + 18} y2={toY(i)} stroke="#DEDAD0" strokeWidth="1" strokeDasharray="6 8" />
-            </g>
-          ))}
-          {Array.from({ length: 5 }).map((_, i) => (
-            <g key={`str-v-${i}`}>
-              <line x1={toX(i)} y1={PAD_Y - 24} x2={toX(i)} y2={MAP_H - PAD_Y + 24} stroke="#D2CDC1" strokeWidth="22" strokeLinecap="round" />
-              <line x1={toX(i)} y1={PAD_Y - 24} x2={toX(i)} y2={MAP_H - PAD_Y + 24} stroke="#F9F8F4" strokeWidth="18" strokeLinecap="round" />
-              <line x1={toX(i)} y1={PAD_Y - 18} x2={toX(i)} y2={MAP_H - PAD_Y + 18} stroke="#DEDAD0" strokeWidth="1" strokeDasharray="6 8" />
-            </g>
-          ))}
+        {/* Street corridors */}
+        {Array.from({ length: 5 }).map((_, i) => (
+          <g key={`str-h-${i}`}>
+            <line
+              x1={PAD_X - 24}
+              y1={toY(i)}
+              x2={MAP_W - PAD_X + 24}
+              y2={toY(i)}
+              stroke={palette.roadCasing}
+              strokeWidth="26"
+              strokeLinecap="round"
+            />
+            <line
+              x1={PAD_X - 24}
+              y1={toY(i)}
+              x2={MAP_W - PAD_X + 24}
+              y2={toY(i)}
+              stroke={palette.road}
+              strokeWidth="21"
+              strokeLinecap="round"
+              className="transition-colors duration-300"
+            />
+            <line
+              x1={PAD_X - 18}
+              y1={toY(i)}
+              x2={MAP_W - PAD_X + 18}
+              y2={toY(i)}
+              stroke={palette.roadCenter}
+              strokeWidth="1.2"
+              strokeDasharray="6 9"
+            />
+          </g>
+        ))}
+        {Array.from({ length: 5 }).map((_, i) => (
+          <g key={`str-v-${i}`}>
+            <line
+              x1={toX(i)}
+              y1={PAD_Y - 24}
+              x2={toX(i)}
+              y2={MAP_H - PAD_Y + 24}
+              stroke={palette.roadCasing}
+              strokeWidth="26"
+              strokeLinecap="round"
+            />
+            <line
+              x1={toX(i)}
+              y1={PAD_Y - 24}
+              x2={toX(i)}
+              y2={MAP_H - PAD_Y + 24}
+              stroke={palette.road}
+              strokeWidth="21"
+              strokeLinecap="round"
+              className="transition-colors duration-300"
+            />
+            <line
+              x1={toX(i)}
+              y1={PAD_Y - 18}
+              x2={toX(i)}
+              y2={MAP_H - PAD_Y + 18}
+              stroke={palette.roadCenter}
+              strokeWidth="1.2"
+              strokeDasharray="6 9"
+            />
+          </g>
+        ))}
 
-          {/* Street axis labels */}
-          {STREETS_X.map((name, i) => (
-            <text
-              key={`lbl-x-${name}`}
-              x={toX(i)}
-              y={26}
-              textAnchor="middle"
-              className="fill-[#5E6A75] text-[10px] font-mono font-medium uppercase tracking-wider"
-            >
-              {name}
-            </text>
-          ))}
-          {STREETS_Y.map((name, i) => (
-            <text
-              key={`lbl-y-${name}`}
-              x={16}
-              y={toY(i) + 4}
-              textAnchor="start"
-              className="fill-[#5E6A75] text-[10px] font-mono font-medium uppercase tracking-wider"
-            >
-              {name.replace(" St", "")}
-            </text>
-          ))}
-
-          {/* OpenSearch Geo-Radius Overlay centered at Origin A */}
-          {radiusM && (
-            <g className="pointer-events-none">
+        {/* Warm amber streetlight glow along lit arterial avenue in Night mode */}
+        {nightMode && (
+          <g className="pointer-events-none">
+            {LIT_CORRIDOR.map(([lx, ly]) => (
               <circle
-                cx={toX(start[0])}
-                cy={toY(start[1])}
-                r={(radiusM / METERS_PER_CELL) * CELL}
-                fill="#0F5E6B"
-                fillOpacity="0.06"
-                stroke="#0F5E6B"
-                strokeWidth="1.5"
-                strokeDasharray="6 4"
-                strokeOpacity="0.65"
+                key={`lamp-${lx}-${ly}`}
+                cx={toX(lx)}
+                cy={toY(ly)}
+                r="42"
+                fill="url(#lampGlow)"
               />
-              <text
-                x={toX(start[0])}
-                y={Math.max(40, toY(start[1]) - (radiusM / METERS_PER_CELL) * CELL - 6)}
-                textAnchor="middle"
-                className="fill-[#0F5E6B] text-[9.5px] font-mono font-semibold"
+            ))}
+          </g>
+        )}
+
+        {/* Street labels */}
+        {STREETS_X.map((name, i) => (
+          <text
+            key={`lbl-x-${name}`}
+            x={toX(i)}
+            y={32}
+            textAnchor="middle"
+            fill={palette.streetText}
+            className="text-[10px] font-mono font-semibold uppercase tracking-widest"
+          >
+            {name}
+          </text>
+        ))}
+        {STREETS_Y.map((name, i) => (
+          <text
+            key={`lbl-y-${name}`}
+            x={30}
+            y={toY(i) + 4}
+            textAnchor="start"
+            fill={palette.streetText}
+            className="text-[10px] font-mono font-semibold uppercase tracking-widest"
+          >
+            {name.replace(" St", "")}
+          </text>
+        ))}
+
+        {/* OpenSearch Geo-Radius Overlay */}
+        {radiusM && (
+          <g className="pointer-events-none">
+            <circle
+              cx={toX(start[0])}
+              cy={toY(start[1])}
+              r={(radiusM / METERS_PER_CELL) * CELL}
+              fill={palette.safeLine}
+              fillOpacity={nightMode ? "0.1" : "0.07"}
+              stroke={palette.safeLine}
+              strokeWidth="1.8"
+              strokeDasharray="7 5"
+              strokeOpacity="0.75"
+            />
+            <text
+              x={toX(start[0])}
+              y={Math.max(46, toY(start[1]) - (radiusM / METERS_PER_CELL) * CELL - 8)}
+              textAnchor="middle"
+              fill={palette.safeLine}
+              className="text-[10px] font-mono font-semibold"
+            >
+              {radiusM}m radius
+            </text>
+          </g>
+        )}
+
+        {/* Fastest Route (dashed vermilion) */}
+        {showFastest && fastest?.path && fastest.path.length > 1 && (
+          <g>
+            <polyline
+              points={pathToPoints(fastest.path, 4, 4)}
+              fill="none"
+              stroke={palette.fastCasing}
+              strokeWidth="7.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={nightMode ? "0.7" : "0.9"}
+            />
+            <polyline
+              points={pathToPoints(fastest.path, 4, 4)}
+              fill="none"
+              stroke={palette.fastLine}
+              strokeWidth="3.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray="8 6"
+              className="animate-route-march"
+            />
+          </g>
+        )}
+
+        {/* Recommended Safe Walk (glowing solid alpine teal + directional shimmer) */}
+        {showSafest && safest?.path && safest.path.length > 1 && (
+          <g>
+            {nightMode && (
+              <polyline
+                points={pathToPoints(safest.path, -2, -2)}
+                fill="none"
+                stroke="#22B8CF"
+                strokeWidth="14"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.18"
+              />
+            )}
+            <polyline
+              points={pathToPoints(safest.path, -2, -2)}
+              fill="none"
+              stroke={palette.safeCasing}
+              strokeWidth="10.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              points={pathToPoints(safest.path, -2, -2)}
+              fill="none"
+              stroke={palette.safeLine}
+              strokeWidth="6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              points={pathToPoints(safest.path, -2, -2)}
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray="4 16"
+              opacity="0.65"
+              className="animate-safe-flow"
+            />
+          </g>
+        )}
+
+        {/* Floating On-Map Route Callout Pills */}
+        {safeCallout && safest && (
+          <g transform={`translate(${safeCallout[0]}, ${safeCallout[1] - 32})`} filter="url(#softShadow)" className="pointer-events-none">
+            <rect x="-49" y="-12" width="98" height="22" rx="11" fill={palette.safeLine} />
+            <text y="2.5" textAnchor="middle" fill="#FFFFFF" className="text-[9.5px] font-mono font-bold">
+              SAFE · {safest.estimatedMinutes}m · {safest.safetyScore}%
+            </text>
+          </g>
+        )}
+        {fastCallout && fastest && (
+          <g transform={`translate(${fastCallout[0] + 6}, ${fastCallout[1] + 34})`} filter="url(#softShadow)" className="pointer-events-none">
+            <rect x="-50" y="-11" width="100" height="21" rx="10.5" fill={palette.fastLine} />
+            <text y="2.5" textAnchor="middle" fill="#FFFFFF" className="text-[9px] font-mono font-bold">
+              FAST · {fastest.hazardsEncountered} alert{fastest.hazardsEncountered === 1 ? "" : "s"}
+            </text>
+          </g>
+        )}
+
+        {/* Interactive Intersection Nodes */}
+        {Array.from({ length: 5 }).map((_, y) =>
+          Array.from({ length: 5 }).map((__, x) => {
+            const cx = toX(x);
+            const cy = toY(y);
+            const isStart = start[0] === x && start[1] === y;
+            const isEnd = end[0] === x && end[1] === y;
+            const isSelected = selectedCell?.[0] === x && selectedCell?.[1] === y;
+            const isHovered = hoveredCell?.[0] === x && hoveredCell?.[1] === y;
+            const cellHazards = activeByCell.get(`${x},${y}`) || [];
+            const topHazard = cellHazards[0];
+            const isHighlightedHazard = cellHazards.some((h) => h.id === hoveredHazardId);
+            const landmark = LANDMARKS[`${x},${y}`];
+
+            return (
+              <g
+                key={`node-${x}-${y}`}
+                transform={`translate(${cx}, ${cy})`}
+                onClick={() => onSelectCell([x, y])}
+                onMouseEnter={() => setHoveredCell([x, y])}
+                onMouseLeave={() => setHoveredCell(null)}
+                className="cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-label={`Select ${getPlaceName(x, y)}`}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectCell([x, y]);
+                  }
+                }}
               >
-                {radiusM}m geo-radius
-              </text>
-            </g>
-          )}
+                <circle r="30" fill="transparent" />
 
-          {/* Fastest Route (Dashed Vermilion, slightly offset so overlap stays clear) */}
-          {showFastest && fastest?.path && fastest.path.length > 1 && (
-            <g>
-              <polyline
-                points={pathToPoints(fastest.path, 4, 4)}
-                fill="none"
-                stroke="#F9F8F4"
-                strokeWidth="7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity="0.85"
-              />
-              <polyline
-                points={pathToPoints(fastest.path, 4, 4)}
-                fill="none"
-                stroke="#C2412D"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeDasharray="8 6"
-                className="animate-route-march"
-              />
-            </g>
-          )}
+                {(isSelected || isHighlightedHazard) && (
+                  <circle
+                    r={isHighlightedHazard ? 24 : 21}
+                    fill="none"
+                    stroke={nightMode ? "#F8FAFC" : "#0F172A"}
+                    strokeWidth="2.2"
+                    strokeDasharray={isSelected ? "4 3" : undefined}
+                  />
+                )}
 
-          {/* Recommended Safe Route (Solid Alpine Teal) */}
-          {showSafest && safest?.path && safest.path.length > 1 && (
-            <g>
-              <polyline
-                points={pathToPoints(safest.path, -2, -2)}
-                fill="none"
-                stroke="#F9F8F4"
-                strokeWidth="10"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                points={pathToPoints(safest.path, -2, -2)}
-                fill="none"
-                stroke="#0F5E6B"
-                strokeWidth="5.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </g>
-          )}
+                {topHazard && topHazard.confidence >= 0.5 && (
+                  <circle
+                    r="16"
+                    fill={HAZARD_META[topHazard.type].color}
+                    opacity="0.32"
+                    className="animate-pulse-ring"
+                  />
+                )}
 
-          {/* Interactive Intersection Nodes */}
-          {Array.from({ length: 5 }).map((_, y) =>
-            Array.from({ length: 5 }).map((__, x) => {
-              const cx = toX(x);
-              const cy = toY(y);
-              const isStart = start[0] === x && start[1] === y;
-              const isEnd = end[0] === x && end[1] === y;
-              const isSelected = selectedCell?.[0] === x && selectedCell?.[1] === y;
-              const isHovered = hoveredCell?.[0] === x && hoveredCell?.[1] === y;
-              const cellHazards = activeByCell.get(`${x},${y}`) || [];
-              const topHazard = cellHazards[0];
-              const isHighlightedHazard = cellHazards.some((h) => h.id === hoveredHazardId);
-              const landmark = LANDMARKS[`${x},${y}`];
-
-              return (
-                <g
-                  key={`node-${x}-${y}`}
-                  transform={`translate(${cx}, ${cy})`}
-                  onClick={() => onSelectCell([x, y])}
-                  onMouseEnter={() => setHoveredCell([x, y])}
-                  onMouseLeave={() => setHoveredCell(null)}
-                  className="cursor-pointer"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Select ${getPlaceName(x, y)}`}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectCell([x, y]);
-                    }
-                  }}
-                >
-                  {/* Large accessible hit target */}
-                  <circle r="30" fill="transparent" />
-
-                  {/* Selection ring */}
-                  {(isSelected || isHighlightedHazard) && (
+                {topHazard ? (
+                  <g filter="url(#softShadow)">
                     <circle
-                      r={isHighlightedHazard ? 24 : 21}
-                      fill="none"
-                      stroke="#141C24"
-                      strokeWidth="2"
-                      strokeDasharray={isSelected ? "4 3" : undefined}
-                    />
-                  )}
-
-                  {/* Pulse ring for high-confidence recent hazard */}
-                  {topHazard && topHazard.confidence >= 0.55 && (
-                    <circle
-                      r="16"
+                      r="12.5"
                       fill={HAZARD_META[topHazard.type].color}
-                      opacity="0.28"
-                      className="animate-pulse-ring"
+                      stroke="#FFFFFF"
+                      strokeWidth="2.4"
                     />
-                  )}
-
-                  {/* Active hazard marker */}
-                  {topHazard ? (
-                    <g>
-                      <circle
-                        r="12"
-                        fill={HAZARD_META[topHazard.type].color}
-                        stroke="#FFFFFF"
-                        strokeWidth="2.5"
-                      />
-                      <text
-                        y="3.5"
-                        textAnchor="middle"
-                        className="fill-white text-[9px] font-mono font-semibold"
-                      >
-                        {Math.round(topHazard.confidence * 100)}
-                      </text>
-                      {cellHazards.length > 1 && (
-                        <g transform="translate(10, -10)">
-                          <circle r="6.5" fill="#141C24" stroke="#FFFFFF" strokeWidth="1.5" />
-                          <text y="2.8" textAnchor="middle" className="fill-white text-[7.5px] font-mono font-semibold">
-                            +{cellHazards.length - 1}
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  ) : isStart ? (
-                    <g>
-                      <circle r="12" fill="#0F5E6B" stroke="#FFFFFF" strokeWidth="3" />
-                      <text y="4" textAnchor="middle" className="fill-white text-[10px] font-mono font-bold">
-                        A
-                      </text>
-                    </g>
-                  ) : isEnd ? (
-                    <g>
-                      <circle r="12" fill="#141C24" stroke="#FFFFFF" strokeWidth="3" />
-                      <text y="4" textAnchor="middle" className="fill-white text-[10px] font-mono font-bold">
-                        B
-                      </text>
-                    </g>
-                  ) : (
-                    <circle
-                      r={isHovered ? 7.5 : 5}
-                      fill={isHovered ? "#141C24" : "#FAF9F6"}
-                      stroke={isHovered ? "#FFFFFF" : "#9AA3AC"}
-                      strokeWidth="2"
-                      className="transition-all duration-150"
-                    />
-                  )}
-
-                  {/* Start / End overlay pill when landmark shares cell with hazard */}
-                  {(isStart || isEnd) && topHazard && (
-                    <g transform="translate(-14, -14)">
-                      <circle r="7.5" fill={isStart ? "#0F5E6B" : "#141C24"} stroke="#FFFFFF" strokeWidth="1.8" />
-                      <text y="3" textAnchor="middle" className="fill-white text-[8px] font-mono font-bold">
-                        {isStart ? "A" : "B"}
-                      </text>
-                    </g>
-                  )}
-
-                  {/* Landmark caption */}
-                  {landmark && (
-                    <text
-                      y={topHazard || isStart || isEnd ? 27 : 21}
-                      textAnchor="middle"
-                      filter="url(#labelHalo)"
-                      className="fill-[#141C24] text-[10.5px] font-semibold tracking-tight pointer-events-none"
-                    >
-                      {landmark}
+                    <text y="3.5" textAnchor="middle" fill="#FFFFFF" className="text-[9px] font-mono font-bold">
+                      {Math.round(topHazard.confidence * 100)}
                     </text>
-                  )}
-                </g>
-              );
-            })
-          )}
-        </svg>
+                  </g>
+                ) : isStart ? (
+                  <g filter="url(#softShadow)">
+                    <circle r="13.5" fill={palette.safeLine} stroke="#FFFFFF" strokeWidth="3" />
+                    <text y="4" textAnchor="middle" fill="#FFFFFF" className="text-[10.5px] font-mono font-bold">
+                      A
+                    </text>
+                  </g>
+                ) : isEnd ? (
+                  <g filter="url(#softShadow)">
+                    <circle r="13.5" fill={nightMode ? "#F8FAFC" : "#0F172A"} stroke={nightMode ? "#0F172A" : "#FFFFFF"} strokeWidth="3" />
+                    <text y="4" textAnchor="middle" fill={nightMode ? "#0F172A" : "#FFFFFF"} className="text-[10.5px] font-mono font-bold">
+                      B
+                    </text>
+                  </g>
+                ) : (
+                  <circle
+                    r={isHovered ? 7.5 : 4.8}
+                    fill={isHovered ? palette.safeLine : palette.nodeFill}
+                    stroke={isHovered ? "#FFFFFF" : palette.nodeStroke}
+                    strokeWidth="2"
+                    className="transition-all duration-150"
+                  />
+                )}
 
-        {/* Bottom-left compass + scale micro-detail */}
-        <div className="pointer-events-none absolute bottom-3 left-3 hidden sm:flex items-center gap-3 px-2.5 py-1.5 rounded-md bg-[#FAF9F6]/90 border border-[#D9D6CC] text-[10px] font-mono text-[#52606D]">
-          <span className="font-semibold text-[#141C24]">N ↑</span>
-          <span className="h-3 w-px bg-[#D9D6CC]" />
-          <div className="flex items-center gap-1.5">
-            <span className="inline-block w-8 h-1 border-b border-x border-[#52606D]" />
-            <span>180 m / block</span>
-          </div>
-        </div>
+                {(isStart || isEnd) && topHazard && (
+                  <g transform="translate(-14, -14)">
+                    <circle r="8" fill={isStart ? palette.safeLine : "#0F172A"} stroke="#FFFFFF" strokeWidth="1.8" />
+                    <text y="3" textAnchor="middle" fill="#FFFFFF" className="text-[8px] font-mono font-bold">
+                      {isStart ? "A" : "B"}
+                    </text>
+                  </g>
+                )}
 
-        {/* Bottom-right live hover/selection coordinate inspector */}
-        <div className="absolute bottom-3 right-3 px-2.5 py-1.5 rounded-md bg-[#FAF9F6]/95 border border-[#D9D6CC] text-[11px] text-[#141C24] shadow-[0_2px_8px_rgba(20,28,36,0.06)] max-w-[260px]">
-          {inspectCell ? (
-            <div className="flex flex-col">
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-semibold truncate">{getPlaceName(inspectCell[0], inspectCell[1])}</span>
-                <span className="font-mono text-[10px] text-[#7B8794]">
-                  {inspectCell[0]},{inspectCell[1]}
-                </span>
-              </div>
-              <span className="text-[10px] text-[#52606D]">
-                {inspectHazards.length > 0
-                  ? `${inspectHazards.length} active alert${inspectHazards.length > 1 ? "s" : ""} · click to add report`
-                  : "No active reports · click to flag hazard"}
-              </span>
-            </div>
-          ) : (
-            <span className="text-[10px] text-[#52606D]">Click any intersection to report a hazard</span>
-          )}
+                {landmark && (
+                  <text
+                    y={topHazard || isStart || isEnd ? 29 : 22}
+                    textAnchor="middle"
+                    fill={palette.landmarkText}
+                    filter="url(#labelHalo)"
+                    className="text-[10.5px] font-semibold tracking-tight pointer-events-none"
+                  >
+                    {landmark}
+                  </text>
+                )}
+              </g>
+            );
+          })
+        )}
+      </svg>
+
+      {/* Floating Inspector Pill when hovering an intersection */}
+      {inspectCell && (
+        <div
+          className={`pointer-events-none hidden sm:flex items-center gap-2.5 absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full text-[11px] shadow-md backdrop-blur-md border animate-panel-rise ${
+            nightMode
+              ? "bg-[#0F172A]/85 border-slate-700/80 text-slate-100"
+              : "bg-white/90 border-slate-200/90 text-slate-900"
+          }`}
+        >
+          <span className="font-semibold">{getPlaceName(inspectCell[0], inspectCell[1])}</span>
+          <span className="opacity-35">|</span>
+          <span className={nightMode ? "text-slate-300" : "text-slate-600"}>
+            {inspectHazards.length > 0
+              ? `${inspectHazards.length} active alert${inspectHazards.length > 1 ? "s" : ""} · click to add`
+              : "Clear · click to report hazard"}
+          </span>
         </div>
-      </div>
+      )}
     </div>
   );
 }

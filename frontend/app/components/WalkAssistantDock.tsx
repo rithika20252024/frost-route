@@ -10,6 +10,7 @@ interface WalkAssistantDockProps {
   onAsk: (override?: string) => void;
   asking: boolean;
   reply: { answer: string; poweredBy: string } | null;
+  nightMode?: boolean;
 }
 
 const SAMPLE_PROMPTS = [
@@ -27,95 +28,108 @@ export function WalkAssistantDock({
   onAsk,
   asking,
   reply,
+  nightMode = false,
 }: WalkAssistantDockProps) {
+  if (!open) {
+    return (
+      <button
+        onClick={onToggle}
+        className={`group flex items-center gap-2.5 pl-3.5 pr-4 py-2.5 rounded-full border shadow-lg backdrop-blur-xl text-xs font-semibold transition hover:scale-[1.02] active:scale-[0.98] ${
+          nightMode
+            ? "bg-[#0F172A]/90 border-slate-700/80 text-slate-100 hover:border-cyan-400/60"
+            : "bg-white/95 border-slate-200/90 text-slate-900 hover:border-[#0B6E7F]/50"
+        }`}
+      >
+        <span className="w-6 h-6 rounded-full bg-[#0B6E7F] text-white flex items-center justify-center">
+          <MessageIcon className="w-3.5 h-3.5" />
+        </span>
+        <span>Ask Walk Assistant</span>
+      </button>
+    );
+  }
+
   return (
-    <div className="border-t border-[#D9D6CC] bg-[#FAF9F6]">
-      <div className="px-4 py-2 flex items-center justify-between gap-3">
+    <div
+      className={`animate-panel-rise w-[min(92vw,460px)] rounded-2xl border p-4 shadow-2xl backdrop-blur-xl space-y-3 ${
+        nightMode
+          ? "bg-[#0F172A]/94 border-slate-700/80 text-slate-100"
+          : "bg-white/96 border-slate-200/90 text-slate-900"
+      }`}
+    >
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="w-6 h-6 rounded-full bg-[#0B6E7F] text-white flex items-center justify-center">
+            <MessageIcon className="w-3.5 h-3.5" />
+          </span>
+          <div>
+            <div className="text-xs font-semibold">Walk Assistant</div>
+            <div className={`text-[10px] font-mono ${nightMode ? "text-slate-400" : "text-slate-500"}`}>
+              Grounded in live route &amp; alerts
+            </div>
+          </div>
+        </div>
         <button
           onClick={onToggle}
-          className="flex items-center gap-2 text-xs font-semibold text-[#141C24] hover:text-[#0F5E6B] transition"
+          aria-label="Close Walk Assistant"
+          className={`p-1 rounded-lg transition ${nightMode ? "text-slate-400 hover:bg-slate-800 hover:text-white" : "text-slate-500 hover:bg-slate-100"}`}
         >
-          <MessageIcon className="w-4 h-4 text-[#0F5E6B]" />
-          <span>Walk Assistant</span>
-          <span className="hidden sm:inline text-[10px] font-mono font-normal text-[#7B8794]">
-            · plain-English guidance
-          </span>
+          <CloseIcon className="w-4 h-4" />
         </button>
-
-        {!open ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {SAMPLE_PROMPTS.slice(0, 2).map((prompt) => (
-              <button
-                key={prompt}
-                onClick={() => {
-                  onToggle();
-                  onChangeQuestion(prompt);
-                  onAsk(prompt);
-                }}
-                className="hidden md:inline-flex whitespace-nowrap px-2 py-1 rounded border border-[#D9D6CC] bg-white hover:border-[#0F5E6B] hover:text-[#0F5E6B] text-[11px] text-[#52606D] transition"
-              >
-                {prompt}
-              </button>
-            ))}
-            <button
-              onClick={onToggle}
-              className="px-2.5 py-1 rounded bg-[#141C24] text-white text-[11px] font-medium hover:bg-[#0F5E6B] transition"
-            >
-              Ask
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={onToggle}
-            aria-label="Collapse assistant"
-            className="p-1 rounded text-[#52606D] hover:bg-[#EAE7DF]"
-          >
-            <CloseIcon className="w-3.5 h-3.5" />
-          </button>
-        )}
       </div>
 
-      {open && (
-        <div className="px-4 pb-3.5 space-y-2.5">
-          <div className="flex flex-wrap gap-1.5">
-            {SAMPLE_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                onClick={() => {
-                  onChangeQuestion(prompt);
-                  onAsk(prompt);
-                }}
-                className="px-2.5 py-1 rounded border border-[#D9D6CC] bg-white hover:border-[#0F5E6B] hover:text-[#0F5E6B] text-[11px] text-[#52606D] transition"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
+      <div className="flex flex-wrap gap-1.5">
+        {SAMPLE_PROMPTS.map((prompt) => (
+          <button
+            key={prompt}
+            onClick={() => {
+              onChangeQuestion(prompt);
+              onAsk(prompt);
+            }}
+            className={`px-2.5 py-1 rounded-full border text-[11px] transition ${
+              nightMode
+                ? "bg-slate-800/80 border-slate-700 text-slate-300 hover:border-cyan-400/60 hover:text-white"
+                : "bg-slate-50 border-slate-200 text-slate-600 hover:border-[#0B6E7F] hover:text-[#0B6E7F]"
+            }`}
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => onChangeQuestion(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onAsk()}
-              placeholder="Ask about ice, stroller access, lighting, or reroutes…"
-              className="flex-1 min-w-0 px-3 py-2 rounded border border-[#D9D6CC] bg-white text-xs text-[#141C24] placeholder:text-[#7B8794] focus:outline-none focus:border-[#0F5E6B] focus:ring-1 focus:ring-[#0F5E6B]"
-            />
-            <button
-              onClick={() => onAsk()}
-              disabled={asking}
-              className="px-4 py-2 rounded bg-[#0F5E6B] hover:bg-[#0B4B55] text-white text-xs font-semibold transition disabled:opacity-50 shrink-0"
-            >
-              {asking ? "Checking…" : "Ask"}
-            </button>
-          </div>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={question}
+          onChange={(e) => onChangeQuestion(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && onAsk()}
+          placeholder="Ask about ice, strollers, lighting…"
+          className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 focus:ring-[#0B6E7F]/40 ${
+            nightMode
+              ? "bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500"
+              : "bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400"
+          }`}
+        />
+        <button
+          onClick={() => onAsk()}
+          disabled={asking}
+          className="px-4 py-2 rounded-xl bg-[#0B6E7F] hover:bg-[#095967] text-white text-xs font-semibold transition disabled:opacity-50 shrink-0"
+        >
+          {asking ? "…" : "Ask"}
+        </button>
+      </div>
 
-          {reply && (
-            <div className="p-3 rounded bg-white border-l-2 border-l-[#0F5E6B] border border-[#D9D6CC] text-xs text-[#141C24] leading-relaxed">
-              <p>{reply.answer}</p>
-              <div className="mt-1.5 text-[10px] font-mono text-[#7B8794]">{reply.poweredBy}</div>
-            </div>
-          )}
+      {reply && (
+        <div
+          className={`p-3 rounded-xl border text-xs leading-relaxed ${
+            nightMode
+              ? "bg-slate-900/90 border-cyan-500/30 text-slate-100"
+              : "bg-[#F0F7F8] border-[#0B6E7F]/25 text-slate-800"
+          }`}
+        >
+          <p>{reply.answer}</p>
+          <div className={`mt-1.5 text-[9.5px] font-mono ${nightMode ? "text-cyan-400/80" : "text-[#0B6E7F]/80"}`}>
+            {reply.poweredBy}
+          </div>
         </div>
       )}
     </div>

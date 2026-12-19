@@ -1,85 +1,135 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #f2f0ea;
-  --surface: #faf9f6;
-  --surface-elevated: #ffffff;
-  --ink: #141c24;
-  --ink-muted: #52606d;
-  --ink-subtle: #7b8794;
-  --rule: #d9d6cc;
-  --rule-strong: #c2beb2;
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
 
-  /* Semantic transit & hazard tokens */
-  --route-safe: #0f5e6b;
-  --route-safe-soft: #e4f1f3;
-  --route-fast: #c2412d;
-  --route-fast-soft: #f9ebe8;
-
+  --route-safe: #0b6e7f;
+  --route-fast: #d14334;
   --hazard-ice: #1d4e89;
-  --hazard-snow: #a8640a;
-  --hazard-unlit: #3f3d56;
-  --hazard-slush: #2d6a6a;
+  --hazard-snow: #b86e0c;
+  --hazard-unlit: #434066;
+  --hazard-slush: #2b7a78;
 }
 
 @theme inline {
-  --color-background: var(--paper);
-  --color-foreground: var(--ink);
   --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
+html,
 body {
-  background: var(--paper);
-  color: var(--ink);
+  height: 100%;
+  margin: 0;
   font-family: var(--font-sans);
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Subtle architectural dot/line scrollbar */
+/* Crisp custom scrollbars for floating sheets */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--rule-strong);
+  background: rgba(100, 116, 139, 0.28);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-subtle);
+  background: rgba(100, 116, 139, 0.5);
 }
 
-/* Route dash animation for fastest/caution path */
+/* Refined range slider */
+input[type="range"].fr-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+}
+input[type="range"].fr-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #0b6e7f;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(11, 110, 127, 0.45);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+input[type="range"].fr-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* Subtle route dash flow */
 @keyframes route-march {
   to {
     stroke-dashoffset: -28;
   }
 }
-
 .animate-route-march {
-  animation: route-march 1.8s linear infinite;
+  animation: route-march 1.6s linear infinite;
 }
 
+/* Safe route gentle directional shimmer */
+@keyframes safe-flow {
+  to {
+    stroke-dashoffset: -40;
+  }
+}
+.animate-safe-flow {
+  animation: safe-flow 2.4s linear infinite;
+}
+
+/* Active hazard ripple */
 @keyframes pulse-ring {
   0% {
     transform: scale(0.92);
-    opacity: 0.7;
+    opacity: 0.65;
   }
-  70% {
-    transform: scale(1.65);
+  75% {
+    transform: scale(1.75);
     opacity: 0;
   }
   100% {
-    transform: scale(1.65);
+    transform: scale(1.75);
     opacity: 0;
   }
 }
-
 .animate-pulse-ring {
   transform-box: fill-box;
   transform-origin: center;
   animation: pulse-ring 2.2s ease-out infinite;
+}
+
+/* Smooth panel entrance */
+@keyframes panel-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-panel-rise {
+  animation: panel-rise 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle architectural dot grid behind map */
+.map-bg-day {
+  background-color: #e9edf0;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.map-bg-night {
+  background-color: #0b1220;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
 }

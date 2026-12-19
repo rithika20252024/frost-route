@@ -11,11 +11,13 @@ import {
   HazardGlyph,
   LampIcon,
   LayersIcon,
+  MoonIcon,
   PlusIcon,
   RadarIcon,
   RefreshIcon,
   ShareIcon,
   SnowflakeBrandIcon,
+  SunIcon,
   SwapIcon,
   WalkIcon,
 } from "./components/Icons";
@@ -50,6 +52,7 @@ const SCENARIOS: { id: ScenarioId; label: string }[] = [
 ];
 
 const RADIUS_OPTIONS: (number | null)[] = [null, 360, 600, 900];
+const TYPE_FILTERS: (HazardType | "all")[] = ["all", "black_ice", "unshoveled", "unlit", "slush"];
 
 const GRID_ORIGIN_LAT = 43.656;
 const GRID_ORIGIN_LON = -79.386;
@@ -69,6 +72,7 @@ export default function Home() {
   const [startIdx, setStartIdx] = useState(0);
   const [endIdx, setEndIdx] = useState(4);
   const [profile, setProfile] = useState<WalkProfile>("standard");
+  const [nightMode, setNightMode] = useState(false);
   const [offsetSec, setOffsetSec] = useState(0);
   const [radiusM, setRadiusM] = useState<number | null>(null);
   const [scenario, setScenario] = useState<ScenarioId>("market_rush");
@@ -84,6 +88,7 @@ export default function Home() {
   const [hazardLabel, setHazardLabel] = useState("");
   const [hoveredHazardId, setHoveredHazardId] = useState<string | null>(null);
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("active");
+  const [typeFilter, setTypeFilter] = useState<HazardType | "all">("all");
 
   const [loading, setLoading] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
@@ -204,11 +209,31 @@ export default function Home() {
       if (e.key === "Escape") {
         setSelectedCell(null);
         setInspectorOpen(false);
+        setAssistantOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const selectProfile = (next: WalkProfile) => {
+    setProfile(next);
+    if (next === "senior_night") {
+      setNightMode(true);
+    } else if (nightMode) {
+      setNightMode(false);
+    }
+  };
+
+  const setStartSafe = (idx: number) => {
+    setStartIdx(idx);
+    if (idx === endIdx) setEndIdx(idx === 4 ? 0 : 4);
+  };
+
+  const setEndSafe = (idx: number) => {
+    setEndIdx(idx);
+    if (idx === startIdx) setStartIdx(idx === 0 ? 4 : 0);
+  };
 
   const swapPlaces = () => {
     setStartIdx(endIdx);
@@ -251,7 +276,7 @@ export default function Home() {
       await fetchAll();
       showToast(
         action === "clear"
-          ? `Marked "${h.place || getPlaceName(h.x, h.y)}" as cleared — rerouting`
+          ? `Cleared ${h.place || getPlaceName(h.x, h.y)} — rerouting live`
           : `Confirmed report — confidence refreshed`
       );
     } catch {
@@ -273,6 +298,7 @@ export default function Home() {
       if (!res.ok) throw new Error("Scenario failed");
       setOffsetSec(0);
       setSelectedCell(null);
+      if (next === "after_dark_outage") setNightMode(true);
       await fetchAll();
       const label = SCENARIOS.find((s) => s.id === next)?.label ?? next;
       showToast(`Loaded "${label}" scenario`);
@@ -281,10 +307,6 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const resetDemo = async () => {
-    await loadScenario("market_rush");
   };
 
   const copySafeRoute = async () => {
@@ -301,9 +323,9 @@ export default function Home() {
     ];
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
-      showToast("Copied accessible route summary to clipboard");
+      showToast("Copied accessible route summary");
     } catch {
-      showToast("Clipboard unavailable in this browser");
+      showToast("Clipboard unavailable");
     }
   };
 
@@ -327,7 +349,7 @@ export default function Home() {
       setAssistantReply(data);
     } catch {
       setAssistantReply({
-        answer: "Unable to reach the FrostRoute API right now. Start the local server with python backend/src/local_server.py.",
+        answer: "Unable to reach the API. Start locally with python backend/src/local_server.py.",
         poweredBy: "Offline",
       });
     } finally {
@@ -337,281 +359,93 @@ export default function Home() {
 
   const activeHazards = hazards.filter((h) => !h.cleared && h.confidence > 0.05);
   const clearedHazards = hazards.filter((h) => h.cleared || h.confidence <= 0.05);
-  const visibleHazards =
+  const tabHazards =
     feedFilter === "active" ? activeHazards : feedFilter === "cleared" ? clearedHazards : hazards;
+  const visibleHazards =
+    typeFilter === "all" ? tabHazards : tabHazards.filter((h) => h.type === typeFilter);
 
-  const samePlace = startIdx === endIdx;
+  const glass = nightMode
+    ? "bg-[#0F172A]/82 border-slate-700/75 text-slate-100 shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
+    : "bg-white/86 border-slate-200/90 text-slate-900 shadow-[0_10px_30px_rgba(15,23,42,0.08)]";
 
-  const setStartSafe = (idx: number) => {
-    setStartIdx(idx);
-    if (idx === endIdx) {
-      setEndIdx(idx === 4 ? 0 : 4);
-    }
-  };
-
-  const setEndSafe = (idx: number) => {
-    setEndIdx(idx);
-    if (idx === startIdx) {
-      setStartIdx(idx === 0 ? 4 : 0);
-    }
-  };
-
-  const extraSteps =
-    safest && fastest ? Math.max(0, safest.steps - fastest.steps) : 0;
+  const muted = nightMode ? "text-slate-400" : "text-slate-500";
+  const subtleBg = nightMode ? "bg-slate-800/75 border-slate-700/80" : "bg-slate-100/90 border-slate-200/80";
 
   return (
     <ErrorBoundary>
-    <div className="min-h-screen flex flex-col bg-[#F2F0EA] text-[#141C24]">
-      {/* Top Utility Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-[#FAF9F6]/95 backdrop-blur border-b border-[#D9D6CC] px-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded bg-[#141C24] text-[#FAF9F6] flex items-center justify-center shrink-0">
-            <SnowflakeBrandIcon className="w-4.5 h-4.5" />
-          </div>
-          <div className="flex items-baseline gap-2 min-w-0">
-            <h1 className="text-[15px] font-semibold tracking-tight text-[#141C24]">FrostRoute</h1>
-            <span className="hidden sm:inline text-xs text-[#7B8794] truncate">
-              Winter Walk &amp; Accessibility Navigator
-            </span>
-          </div>
+      <div
+        className={`relative min-h-screen lg:h-screen lg:overflow-hidden flex flex-col transition-colors duration-300 ${
+          nightMode ? "map-bg-night text-slate-100" : "map-bg-day text-slate-900"
+        }`}
+      >
+        {/* Full-bleed Map Canvas behind floating panels on desktop */}
+        <div className="hidden lg:block fixed inset-0 z-0 pt-16 pb-3 px-[336px]">
+          <NeighborhoodMap
+            hazards={hazards}
+            fastest={fastest}
+            safest={safest}
+            start={PLACES[startIdx].coords}
+            end={PLACES[endIdx].coords}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            showFastest={showFastest}
+            showSafest={showSafest}
+            hoveredHazardId={hoveredHazardId}
+            radiusM={radiusM}
+            nightMode={nightMode}
+          />
         </div>
 
-        {/* Layer toggles + API status + Reset */}
-        <div className="flex items-center gap-2">
-          <div className="hidden md:flex items-center gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
-            <button
-              onClick={() => setShowSafest((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition ${
-                showSafest
-                  ? "bg-white text-[#0F5E6B] shadow-[0_1px_1px_rgba(0,0,0,0.05)]"
-                  : "text-[#7B8794] hover:text-[#141C24]"
-              }`}
-            >
-              <span className="w-3 h-0.5 bg-[#0F5E6B] inline-block rounded-full" />
-              Safe Walk
-            </button>
-            <button
-              onClick={() => setShowFastest((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition ${
-                showFastest
-                  ? "bg-white text-[#C2412D] shadow-[0_1px_1px_rgba(0,0,0,0.05)]"
-                  : "text-[#7B8794] hover:text-[#141C24]"
-              }`}
-            >
-              <span className="w-3 h-0.5 border-t-2 border-dashed border-[#C2412D] inline-block" />
-              Fastest
-            </button>
-          </div>
-
-          {/* Instant 3-minute Demo Scenario selector */}
-          <select
-            value={scenario}
-            onChange={(e) => loadScenario(e.target.value as ScenarioId)}
-            disabled={loading}
-            aria-label="Load demo scenario"
-            className="hidden sm:block px-2 py-1.5 rounded border border-[#D9D6CC] bg-white text-[11px] font-medium text-[#141C24] hover:border-[#0F5E6B] focus:outline-none focus:border-[#0F5E6B] cursor-pointer"
-          >
-            {SCENARIOS.map((s) => (
-              <option key={s.id} value={s.id}>
-                Demo: {s.label}
-              </option>
-            ))}
-          </select>
-
-          <button
-            onClick={() => setInspectorOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#0F5E6B] text-[11px] font-medium text-[#141C24] transition"
-          >
-            <LayersIcon className="w-3.5 h-3.5 text-[#0F5E6B]" />
-            <span className="hidden sm:inline">AWS Stack</span>
-          </button>
-
-          <button
-            onClick={resetDemo}
-            disabled={loading}
-            title="Restore initial demo hazards"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#141C24] text-[11px] font-medium text-[#52606D] hover:text-[#141C24] transition disabled:opacity-50"
-          >
-            <RefreshIcon className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Reset</span>
-          </button>
-
+        {/* Toast notification */}
+        {toast && (
           <div
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] font-mono ${
-              apiOnline === true
-                ? "border-[#B8D5D5] bg-[#E8F2F2] text-[#0F5E6B]"
-                : apiOnline === false
-                ? "border-[#E3C1BA] bg-[#F9EBE8] text-[#C2412D]"
-                : "border-[#D9D6CC] bg-white text-[#7B8794]"
+            role="status"
+            aria-live="polite"
+            className={`fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-medium shadow-xl backdrop-blur-md animate-panel-rise ${
+              nightMode
+                ? "bg-slate-100 text-slate-900"
+                : "bg-slate-900 text-white"
             }`}
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                apiOnline === true
-                  ? "bg-[#0F5E6B]"
-                  : apiOnline === false
-                  ? "bg-[#C2412D]"
-                  : "bg-[#9AA3AC]"
-              }`}
-            />
-            <span className="hidden sm:inline">
-              {apiOnline === true ? "Live API" : apiOnline === false ? "Offline" : "Connecting"}
-            </span>
+            {toast}
           </div>
-        </div>
-      </header>
+        )}
 
-      {/* Toast feedback */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded bg-[#141C24] text-[#FAF9F6] text-xs font-medium shadow-md"
-        >
-          {toast}
-        </div>
-      )}
-
-      {/* Compact mobile scenario & layer bar so 360px/390px users keep full parity */}
-      <div className="md:hidden bg-[#FAF9F6] border-b border-[#D9D6CC] px-3 py-2 flex items-center justify-between gap-2 overflow-x-auto">
-        <select
-          value={scenario}
-          onChange={(e) => loadScenario(e.target.value as ScenarioId)}
-          disabled={loading}
-          aria-label="Load demo scenario"
-          className="px-2 py-1 rounded border border-[#D9D6CC] bg-white text-[11px] font-medium text-[#141C24] shrink-0"
-        >
-          {SCENARIOS.map((s) => (
-            <option key={s.id} value={s.id}>
-              Demo: {s.label}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA] shrink-0">
-          <button
-            onClick={() => setShowSafest((v) => !v)}
-            aria-pressed={showSafest}
-            className={`px-2 py-1 rounded-sm text-[10.5px] font-medium ${
-              showSafest ? "bg-white text-[#0F5E6B]" : "text-[#7B8794]"
-            }`}
+        {/* FLOATING TOP COMMAND BAR */}
+        <header className="sticky lg:fixed top-0 inset-x-0 z-30 p-3 pointer-events-none">
+          <div
+            className={`pointer-events-auto max-w-[1600px] mx-auto h-12 px-3 rounded-2xl border backdrop-blur-xl flex items-center justify-between gap-2 transition-colors ${glass}`}
           >
-            Safe
-          </button>
-          <button
-            onClick={() => setShowFastest((v) => !v)}
-            aria-pressed={showFastest}
-            className={`px-2 py-1 rounded-sm text-[10.5px] font-medium ${
-              showFastest ? "bg-white text-[#C2412D]" : "text-[#7B8794]"
-            }`}
-          >
-            Fastest
-          </button>
-        </div>
-      </div>
-
-      {/* Offline API notice */}
-      {apiOnline === false && (
-        <div className="bg-[#F9EBE8] border-b border-[#E3C1BA] px-4 py-2 text-xs text-[#8C2B1D] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangleIcon className="w-4 h-4 shrink-0" />
-            <span>
-              Backend API unreachable at <code className="font-mono">{API_URL}</code>. Start locally with{" "}
-              <code className="font-mono bg-white/70 px-1.5 py-0.5 rounded">
-                python backend/src/local_server.py
-              </code>
-            </span>
-          </div>
-          <button onClick={fetchAll} className="underline font-medium hover:text-[#141C24]">
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* Main 3-Pane Map-First Workspace */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)_330px] min-h-[calc(100vh-3.5rem)]">
-        {/* LEFT RAIL: Trip Planner, Accessibility Profile, Route Comparison, Decay Scrubber */}
-        <aside className="border-b lg:border-b-0 lg:border-r border-[#D9D6CC] bg-[#FAF9F6] flex flex-col divide-y divide-[#D9D6CC]">
-          {/* Origin / Destination */}
-          <section className="p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
-                Trip
-              </span>
-              <button
-                onClick={swapPlaces}
-                className="flex items-center gap-1 text-[11px] font-medium text-[#52606D] hover:text-[#0F5E6B] transition"
-              >
-                <SwapIcon className="w-3.5 h-3.5" />
-                Swap
-              </button>
+            {/* Brand */}
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+              <div className="w-7 h-7 rounded-lg bg-[#0B6E7F] text-white flex items-center justify-center shadow-sm">
+                <SnowflakeBrandIcon className="w-4 h-4" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-[14px] font-bold tracking-tight">FrostRoute</span>
+                <span className={`hidden xl:inline text-[11px] ${muted}`}>
+                  Safe Winter Navigator
+                </span>
+              </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="flex items-center gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#0F5E6B] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
-                  A
-                </span>
-                <select
-                  value={startIdx}
-                  onChange={(e) => setStartSafe(Number(e.target.value))}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white text-xs font-medium text-[#141C24] focus:outline-none focus:border-[#0F5E6B]"
-                >
-                  {PLACES.map((p, i) => (
-                    <option key={p.label} value={i}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex items-center gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-[#141C24] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
-                  B
-                </span>
-                <select
-                  value={endIdx}
-                  onChange={(e) => setEndSafe(Number(e.target.value))}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-[#D9D6CC] bg-white text-xs font-medium text-[#141C24] focus:outline-none focus:border-[#0F5E6B]"
-                >
-                  {PLACES.map((p, i) => (
-                    <option key={p.label} value={i}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {samePlace && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#FAF2E6] border border-[#E6CFA8] text-[10.5px] text-[#8A5006]">
-                  <span>Origin and destination match</span>
-                  <button
-                    type="button"
-                    onClick={() => setEndIdx(startIdx === 4 ? 0 : 4)}
-                    className="font-semibold underline hover:text-[#141C24] shrink-0"
-                  >
-                    Fix route
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Accessibility Profile */}
-          <section className="p-4 space-y-2">
-            <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] block">
-              Mobility Profile
-            </span>
-            <div className="grid grid-cols-3 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
+            {/* Center Mobility Profile Switcher */}
+            <div className={`hidden md:flex items-center gap-0.5 p-0.5 rounded-xl border ${subtleBg}`}>
               {WALK_PROFILES.map((p) => {
                 const active = profile === p.id;
                 return (
                   <button
                     key={p.id}
-                    onClick={() => setProfile(p.id)}
-                    className={`px-1.5 py-1.5 rounded-sm text-[11px] font-medium transition leading-tight ${
+                    onClick={() => selectProfile(p.id)}
+                    aria-pressed={active}
+                    className={`px-3 py-1 rounded-lg text-[11.5px] font-semibold transition ${
                       active
-                        ? "bg-white text-[#141C24] shadow-[0_1px_2px_rgba(20,28,36,0.08)]"
-                        : "text-[#52606D] hover:text-[#141C24]"
+                        ? nightMode
+                          ? "bg-[#0B6E7F] text-white shadow-sm"
+                          : "bg-white text-[#0B6E7F] shadow-sm"
+                        : nightMode
+                        ? "text-slate-300 hover:text-white"
+                        : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
                     {p.label}
@@ -619,237 +453,112 @@ export default function Home() {
                 );
               })}
             </div>
-            <p className="text-[11px] text-[#7B8794]">
-              {WALK_PROFILES.find((p) => p.id === profile)?.hint}
-            </p>
-          </section>
 
-          {/* Route Comparison */}
-          <section className="p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
-                Route Comparison
-              </span>
-              {offsetSec > 0 && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FAF2E6] text-[#A8640A] border border-[#E6CFA8]">
-                  Preview {formatOffsetLabel(offsetSec)}
-                </span>
-              )}
-            </div>
-
-            {/* Safe Walk card */}
-            <div className="p-3 rounded-md border border-[#0F5E6B]/40 bg-[#E4F1F3]/55 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#0F5E6B] truncate">
-                  <WalkIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    Safe Walk · {WALK_PROFILES.find((p) => p.id === profile)?.label}
-                  </span>
-                </span>
-                <span className="font-mono text-sm font-bold text-[#0F5E6B] shrink-0">
-                  {safest ? `${safest.safetyScore}%` : "—"}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px] font-mono text-[#235454]">
-                <span>{safest?.estimatedMinutes ?? "—"} min</span>
-                <span>{safest?.steps ?? "—"} blk</span>
-                <span className="flex items-center gap-0.5">
-                  <LampIcon className="w-3 h-3" />
-                  {safest?.lightingPct ?? 100}%
-                </span>
-              </div>
-
-              {/* Micro accessibility quality bars */}
-              {safest ? (
-                <div className="grid grid-cols-3 gap-2 pt-0.5">
-                  {[
-                    { label: "Safety", val: safest.safetyScore },
-                    { label: "Lit", val: safest.lightingPct ?? 100 },
-                    { label: "Clear", val: safest.clearSurfacePct ?? 100 },
-                  ].map((m) => (
-                    <div key={m.label} className="space-y-0.5">
-                      <div className="flex justify-between text-[9.5px] font-mono text-[#355A61]">
-                        <span>{m.label}</span>
-                        <span>{m.val}%</span>
-                      </div>
-                      <div className="h-1 rounded-full bg-[#0F5E6B]/15 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#0F5E6B] transition-all duration-300"
-                          style={{ width: `${m.val}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="h-4 rounded bg-[#0F5E6B]/10 animate-pulse" />
-              )}
-
-              {/* Explainable detour chips — hover to highlight avoided node on map */}
-              {comparison && comparison.avoidedHazards.length > 0 && (
-                <div className="space-y-1 pt-0.5">
-                  <div className="text-[9.5px] font-mono uppercase tracking-wider text-[#355A61]">
-                    Why this route? (+{comparison.safetyGainPts} pts)
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {comparison.avoidedHazards.slice(0, 3).map((ah) => (
-                      <button
-                        key={ah.id}
-                        type="button"
-                        onMouseEnter={() => setHoveredHazardId(ah.id)}
-                        onMouseLeave={() => setHoveredHazardId(null)}
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 border border-[#0F5E6B]/25 hover:border-[#0F5E6B] text-[10px] text-[#141C24] transition"
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: HAZARD_META[ah.type].color }}
-                        />
-                        <span className="truncate max-w-[140px]">
-                          Avoids {ah.place || HAZARD_META[ah.type].shortLabel}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <p className="text-[11px] text-[#355A61] leading-snug">
-                {safest?.hazardsEncountered === 0
-                  ? `Clear path (${extraSteps === 0 ? "no detour" : `+${extraSteps} blk detour`}).`
-                  : `${safest?.hazardsEncountered ?? 0} caution block(s) remaining.`}
-              </p>
-              <div className="pt-1 flex items-center justify-between border-t border-[#0F5E6B]/15">
-                <span className="text-[10px] font-mono text-[#355A61]">
-                  {fastest && safest
-                    ? `${Math.max(0, fastest.hazardsEncountered - safest.hazardsEncountered)} hazard(s) avoided`
-                    : "Calculating…"}
-                </span>
-                <button
-                  onClick={copySafeRoute}
-                  disabled={!safest}
-                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0F5E6B] hover:underline disabled:opacity-40"
-                >
-                  <ShareIcon className="w-3 h-3" />
-                  Copy route
-                </button>
-              </div>
-            </div>
-
-            {/* Fastest Route card */}
-            <div className="p-3 rounded-md border border-[#D9D6CC] bg-white space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#C2412D]">
-                  <span className="w-3 border-t-2 border-dashed border-[#C2412D] inline-block" />
-                  Usual Fastest
-                </span>
-                <span className="font-mono text-sm font-bold text-[#C2412D]">
-                  {fastest ? `${fastest.safetyScore}%` : "—"}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px] font-mono text-[#52606D]">
-                <span>{fastest?.estimatedMinutes ?? "—"} min</span>
-                <span>{fastest?.steps ?? "—"} blk</span>
-                <span className="text-[#C2412D] font-medium">
-                  {fastest ? `${fastest.hazardsEncountered} hazard${fastest.hazardsEncountered === 1 ? "" : "s"}` : "—"}
-                </span>
-              </div>
-            </div>
-
-            {/* Turn-by-turn directions accordion */}
-            {safest?.directions && safest.directions.length > 0 && (
-              <div>
-                <button
-                  onClick={() => setShowDirections((v) => !v)}
-                  className="w-full py-1.5 text-[11px] font-medium text-[#52606D] hover:text-[#141C24] flex items-center justify-between"
-                >
-                  <span>{showDirections ? "Hide step-by-step walk" : "Show step-by-step walk"}</span>
-                  <span className="font-mono text-[10px]">{showDirections ? "−" : "+"}</span>
-                </button>
-                {showDirections && (
-                  <ol className="mt-1.5 space-y-1.5 pl-4 border-l border-[#0F5E6B]/30 text-[11px] text-[#334155]">
-                    {safest.directions.map((step, idx) => (
-                      <li key={idx} className="leading-snug">
-                        {step}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Time-Decay Simulation Scrubber + Live SVG Curve */}
-          <section className="p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] flex items-center gap-1">
-                <ClockIcon className="w-3 h-3" />
-                Time-Decay Preview
-              </span>
-              <span className="text-[11px] font-mono font-semibold text-[#141C24]">
-                {formatOffsetLabel(offsetSec)}
-              </span>
-            </div>
-
-            <input
-              type="range"
-              min={0}
-              max={10800}
-              step={900}
-              value={offsetSec}
-              onChange={(e) => setOffsetSec(Number(e.target.value))}
-              aria-label="Simulate hazard age decay forward in time"
-              className="w-full accent-[#0F5E6B] cursor-pointer"
-            />
-            <div className="flex justify-between text-[10px] font-mono text-[#7B8794]">
-              <button onClick={() => setOffsetSec(0)} className="hover:text-[#141C24]">
-                Now
-              </button>
-              <button onClick={() => setOffsetSec(3600)} className="hover:text-[#141C24]">
-                +1h
-              </button>
-              <button onClick={() => setOffsetSec(5400)} className="hover:text-[#141C24]">
-                +90m
-              </button>
-              <button onClick={() => setOffsetSec(10800)} className="hover:text-[#141C24]">
-                +3h
-              </button>
-            </div>
-
-            <DecayCurve hazards={hazards} offsetSec={offsetSec} />
-
-            {/* OpenSearch Geo-Radius Filter */}
-            <div className="pt-1 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D] flex items-center gap-1">
-                  <RadarIcon className="w-3 h-3 text-[#0F5E6B]" />
-                  Geo-Radius Filter
-                </span>
-                <span className="text-[10px] font-mono text-[#7B8794]">
-                  {radiusM ? `${radiusM}m from A` : "All blocks"}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
-                {RADIUS_OPTIONS.map((opt) => (
-                  <button
-                    key={String(opt)}
-                    onClick={() => setRadiusM(opt)}
-                    className={`py-1 rounded-sm text-[10px] font-mono transition ${
-                      radiusM === opt
-                        ? "bg-white text-[#0F5E6B] font-semibold shadow-[0_1px_1px_rgba(0,0,0,0.06)]"
-                        : "text-[#52606D] hover:text-[#141C24]"
-                    }`}
-                  >
-                    {opt === null ? "All" : `${opt}m`}
-                  </button>
+            {/* Right Controls */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <select
+                value={scenario}
+                onChange={(e) => loadScenario(e.target.value as ScenarioId)}
+                disabled={loading}
+                aria-label="Load demo scenario"
+                className={`hidden sm:block px-2.5 py-1.5 rounded-xl border text-[11px] font-medium cursor-pointer focus:outline-none ${
+                  nightMode
+                    ? "bg-slate-800 border-slate-700 text-slate-100"
+                    : "bg-white/90 border-slate-200 text-slate-800"
+                }`}
+              >
+                {SCENARIOS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
                 ))}
-              </div>
-            </div>
-          </section>
-        </aside>
+              </select>
 
-        {/* CENTER: Hero Cartographic Map + Anchored Report Drawer + Assistant Dock */}
-        <section className="flex flex-col min-h-[460px] lg:min-h-0 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)]">
-          <div className="flex-1 min-h-0 flex flex-col">
+              <button
+                onClick={() => setNightMode((v) => !v)}
+                aria-label={nightMode ? "Switch to daylight map" : "Switch to night map"}
+                title={nightMode ? "Daylight map" : "After-dark map"}
+                className={`p-1.5 rounded-xl border transition ${
+                  nightMode
+                    ? "bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25"
+                    : "bg-white/90 border-slate-200 text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {nightMode ? <SunIcon className="w-4 h-4" /> : <MoonIcon className="w-4 h-4" />}
+              </button>
+
+              <button
+                onClick={() => setInspectorOpen(true)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                  nightMode
+                    ? "bg-slate-800 border-slate-700 text-slate-100 hover:border-cyan-400/50"
+                    : "bg-white/90 border-slate-200 text-slate-800 hover:border-[#0B6E7F]/50"
+                }`}
+              >
+                <LayersIcon className="w-3.5 h-3.5 text-[#22B8CF]" />
+                <span className="hidden sm:inline">AWS Stack</span>
+              </button>
+
+              <button
+                onClick={() => loadScenario("market_rush")}
+                disabled={loading}
+                title="Reset demo"
+                aria-label="Reset demo"
+                className={`p-1.5 rounded-xl border transition disabled:opacity-50 ${
+                  nightMode
+                    ? "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                    : "bg-white/90 border-slate-200 text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <RefreshIcon className="w-3.5 h-3.5" />
+              </button>
+
+              <div
+                className={`w-2.5 h-2.5 rounded-full ml-1 ${
+                  apiOnline === true
+                    ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]"
+                    : apiOnline === false
+                    ? "bg-rose-500"
+                    : "bg-slate-400"
+                }`}
+                title={apiOnline ? "API Online" : apiOnline === false ? "API Offline" : "Connecting"}
+              />
+            </div>
+          </div>
+        </header>
+
+        {/* Offline Banner */}
+        {apiOnline === false && (
+          <div className="relative z-40 lg:fixed lg:top-16 lg:left-1/2 lg:-translate-x-1/2 mx-3 lg:mx-0 px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2 shadow-md">
+            <AlertTriangleIcon className="w-4 h-4 shrink-0" />
+            <span>
+              API offline at <code className="font-mono">{API_URL}</code> — run{" "}
+              <code className="font-mono font-semibold">python backend/src/local_server.py</code>
+            </span>
+          </div>
+        )}
+
+        {/* MOBILE/TABLET MAP + CONTROLS */}
+        <div className="lg:hidden px-3 space-y-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {WALK_PROFILES.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => selectProfile(p.id)}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-semibold shrink-0 border transition ${
+                  profile === p.id
+                    ? "bg-[#0B6E7F] border-[#0B6E7F] text-white"
+                    : nightMode
+                    ? "bg-slate-800 border-slate-700 text-slate-300"
+                    : "bg-white border-slate-200 text-slate-700"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="h-[360px] rounded-2xl overflow-hidden">
             <NeighborhoodMap
               hazards={hazards}
               fastest={fastest}
@@ -862,185 +571,524 @@ export default function Home() {
               showSafest={showSafest}
               hoveredHazardId={hoveredHazardId}
               radiusM={radiusM}
+              nightMode={nightMode}
             />
           </div>
+        </div>
 
-          {selectedCell && (
-            <ReportDrawer
-              cell={selectedCell}
-              hazardType={hazardType}
-              onChangeType={setHazardType}
-              label={hazardLabel}
-              onChangeLabel={setHazardLabel}
-              onSubmit={reportHazard}
-              onClose={() => setSelectedCell(null)}
-              loading={loading}
-            />
-          )}
-
-          <WalkAssistantDock
-            open={assistantOpen}
-            onToggle={() => setAssistantOpen((v) => !v)}
-            question={question}
-            onChangeQuestion={setQuestion}
-            onAsk={askAssistant}
-            asking={asking}
-            reply={assistantReply}
-          />
-        </section>
-
-        {/* RIGHT RAIL: Field Reports Feed */}
-        <aside className="border-t lg:border-t-0 lg:border-l border-[#D9D6CC] bg-[#FAF9F6] flex flex-col">
-          <div className="px-4 py-3 border-b border-[#D9D6CC] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#52606D]">
-                Field Reports
-              </h2>
-              <span className="text-[10px] font-mono text-[#7B8794]">
-                {activeHazards.length} active · {clearedHazards.length} cleared
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 p-0.5 rounded border border-[#D9D6CC] bg-[#F2F0EA]">
-              {(
-                [
-                  { id: "active", label: "Active" },
-                  { id: "cleared", label: "Cleared" },
-                  { id: "all", label: "All" },
-                ] as { id: FeedFilter; label: string }[]
-              ).map((tab) => (
+        {/* FLOATING LEFT TRIP & ALGORITHM PANEL */}
+        <aside className="relative lg:fixed lg:top-[72px] lg:left-3 lg:bottom-3 lg:w-[316px] z-20 p-3 lg:p-0 flex flex-col">
+          <div
+            className={`flex-1 rounded-2xl border backdrop-blur-xl overflow-y-auto p-4 space-y-4 transition-colors ${glass}`}
+          >
+            {/* Origin / Destination */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${muted}`}>
+                  Route
+                </span>
                 <button
-                  key={tab.id}
-                  onClick={() => setFeedFilter(tab.id)}
-                  className={`py-1 rounded-sm text-[11px] font-medium transition ${
-                    feedFilter === tab.id
-                      ? "bg-white text-[#141C24] shadow-[0_1px_1px_rgba(0,0,0,0.06)]"
-                      : "text-[#52606D] hover:text-[#141C24]"
+                  onClick={swapPlaces}
+                  className={`flex items-center gap-1 text-[11px] font-medium transition ${
+                    nightMode ? "text-slate-300 hover:text-cyan-300" : "text-slate-500 hover:text-[#0B6E7F]"
                   }`}
                 >
-                  {tab.label}
+                  <SwapIcon className="w-3.5 h-3.5" />
+                  Swap
                 </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-[#E4E1D8] max-h-[560px] lg:max-h-[calc(100vh-9.5rem)]">
-            {visibleHazards.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#7B8794]">
-                No reports in this view. Click any intersection on the map to add one.
               </div>
-            ) : (
-              visibleHazards.map((h) => {
-                const meta = HAZARD_META[h.type];
-                const pct = Math.round(h.confidence * 100);
-                const isInactive = h.cleared || pct <= 5;
-                return (
-                  <article
-                    key={h.id}
-                    onMouseEnter={() => setHoveredHazardId(h.id)}
-                    onMouseLeave={() => setHoveredHazardId(null)}
-                    className={`px-4 py-3.5 transition ${
-                      isInactive ? "opacity-60 bg-[#F2F0EA]/60" : "hover:bg-white"
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-[#0B6E7F] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                    A
+                  </span>
+                  <select
+                    value={startIdx}
+                    onChange={(e) => setStartSafe(Number(e.target.value))}
+                    className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B6E7F]/35 ${
+                      nightMode
+                        ? "bg-slate-900/90 border-slate-700 text-slate-100"
+                        : "bg-slate-50 border-slate-200 text-slate-900"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium ${meta.bgClass} ${meta.borderClass} ${meta.textClass}`}
-                          >
-                            <HazardGlyph type={h.type} className="w-3 h-3" />
-                            {meta.shortLabel}
-                          </span>
-                          <span className="text-[10px] font-mono text-[#7B8794]">
-                            {formatAge(h.ageSeconds)}
-                          </span>
-                        </div>
-                        <p className="text-[12.5px] font-medium text-[#141C24] leading-snug mt-1.5">
-                          {h.label}
-                        </p>
-                        <div className="flex items-center gap-2 mt-1 text-[11px] text-[#52606D]">
-                          <span className="truncate">{h.place || getPlaceName(h.x, h.y)}</span>
-                          <span>·</span>
-                          <span className="font-mono text-[10px] shrink-0">
-                            {h.confirmations} conf
-                          </span>
-                        </div>
-                      </div>
+                    {PLACES.map((p, i) => (
+                      <option key={p.label} value={i}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  <span
+                    className={`w-5 h-5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                      nightMode ? "bg-slate-100 text-slate-900" : "bg-slate-900 text-white"
+                    }`}
+                  >
+                    B
+                  </span>
+                  <select
+                    value={endIdx}
+                    onChange={(e) => setEndSafe(Number(e.target.value))}
+                    className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0B6E7F]/35 ${
+                      nightMode
+                        ? "bg-slate-900/90 border-slate-700 text-slate-100"
+                        : "bg-slate-50 border-slate-200 text-slate-900"
+                    }`}
+                  >
+                    {PLACES.map((p, i) => (
+                      <option key={p.label} value={i}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
 
-                      <div className="text-right shrink-0">
+            {/* Hero Safety Comparison Card */}
+            <div
+              className={`rounded-2xl border p-3.5 space-y-3 ${
+                nightMode
+                  ? "bg-cyan-950/35 border-cyan-500/30"
+                  : "bg-gradient-to-br from-[#EDF6F8] to-[#F7FBFC] border-[#0B6E7F]/25"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${nightMode ? "text-cyan-300" : "text-[#0B6E7F]"}`}>
+                    <WalkIcon className="w-3.5 h-3.5" />
+                    <span>{WALK_PROFILES.find((p) => p.id === profile)?.label}</span>
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="text-3xl font-bold tracking-tight font-mono">
+                      {safest ? `${safest.safetyScore}%` : "—"}
+                    </span>
+                    <span className={`text-[11px] font-medium ${muted}`}>safe</span>
+                  </div>
+                </div>
+                {comparison && comparison.safetyGainPts > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-[10px] font-mono font-bold">
+                    +{comparison.safetyGainPts} pts
+                  </span>
+                )}
+              </div>
+
+              {/* Layer toggles + compact metrics */}
+              <div className="flex items-center justify-between text-[11px] font-mono">
+                <span className={nightMode ? "text-slate-200" : "text-slate-700"}>
+                  {safest?.estimatedMinutes ?? "—"} min · {safest?.steps ?? "—"} blk
+                </span>
+                <span className="flex items-center gap-1">
+                  <LampIcon className="w-3 h-3 text-amber-500" />
+                  {safest?.lightingPct ?? 100}% lit
+                </span>
+              </div>
+
+              {/* Micro bars */}
+              {safest && (
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { label: "Safety", val: safest.safetyScore },
+                    { label: "Lit", val: safest.lightingPct ?? 100 },
+                    { label: "Clear", val: safest.clearSurfacePct ?? 100 },
+                  ].map((m) => (
+                    <div key={m.label} className="space-y-1">
+                      <div className={`flex justify-between text-[9.5px] font-mono ${muted}`}>
+                        <span>{m.label}</span>
+                        <span>{m.val}%</span>
+                      </div>
+                      <div className={`h-1.5 rounded-full overflow-hidden ${nightMode ? "bg-slate-700/80" : "bg-[#0B6E7F]/15"}`}>
                         <div
-                          className={`font-mono text-sm font-bold ${
-                            isInactive ? "text-[#7B8794]" : "text-[#141C24]"
-                          }`}
-                        >
-                          {h.cleared ? "0%" : `${pct}%`}
-                        </div>
-                        <div className="text-[9.5px] font-mono text-[#7B8794]">
-                          {h.cleared ? "cleared" : `TTL ${formatDuration(h.ttlRemainingSec)}`}
-                        </div>
+                          className="h-full rounded-full bg-[#0B6E7F] transition-all duration-300"
+                          style={{ width: `${m.val}%` }}
+                        />
                       </div>
                     </div>
+                  ))}
+                </div>
+              )}
 
-                    {/* Thin confidence decay bar */}
-                    <div className="mt-2.5 h-1 w-full rounded-full bg-[#E4E1D8] overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${h.cleared ? 0 : pct}%`,
-                          backgroundColor: meta.color,
-                        }}
+              {/* Explainable detour chips */}
+              {comparison && comparison.avoidedHazards.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {comparison.avoidedHazards.slice(0, 3).map((ah) => (
+                    <button
+                      key={ah.id}
+                      type="button"
+                      onMouseEnter={() => setHoveredHazardId(ah.id)}
+                      onMouseLeave={() => setHoveredHazardId(null)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-medium transition ${
+                        nightMode
+                          ? "bg-slate-900/70 border-slate-700 text-slate-200 hover:border-cyan-400"
+                          : "bg-white border-slate-200 text-slate-700 hover:border-[#0B6E7F]"
+                      }`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: HAZARD_META[ah.type].color }}
                       />
-                    </div>
+                      <span className="truncate max-w-[165px]">
+                        Avoids {ah.place || HAZARD_META[ah.type].shortLabel}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-                    {!h.cleared && (
-                      <div className="flex gap-1.5 mt-2.5">
-                        <button
-                          onClick={() => handleAction(h, "confirm")}
-                          disabled={loading}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded border border-[#D9D6CC] bg-white hover:border-[#141C24] text-[11px] font-medium text-[#52606D] hover:text-[#141C24] transition disabled:opacity-50"
-                        >
-                          <PlusIcon className="w-3 h-3" />
-                          Still there
-                        </button>
-                        <button
-                          onClick={() => handleAction(h, "clear")}
-                          disabled={loading}
-                          className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded border border-[#B8D5D5] bg-[#E8F2F2] hover:bg-[#0F5E6B] hover:border-[#0F5E6B] text-[11px] font-medium text-[#0F5E6B] hover:text-white transition disabled:opacity-50"
-                        >
-                          <CheckIcon className="w-3 h-3" />
-                          Cleared
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })
-            )}
+              {/* Action row */}
+              <div className="flex items-center justify-between pt-2 border-t border-current/10 text-[11px]">
+                <button
+                  onClick={() => setShowDirections((v) => !v)}
+                  className={`font-semibold transition ${nightMode ? "text-cyan-300 hover:underline" : "text-[#0B6E7F] hover:underline"}`}
+                >
+                  {showDirections ? "Hide steps" : "Step-by-step"}
+                </button>
+                <button
+                  onClick={copySafeRoute}
+                  disabled={!safest}
+                  className={`inline-flex items-center gap-1 font-medium transition disabled:opacity-40 ${
+                    nightMode ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <ShareIcon className="w-3 h-3" />
+                  Copy
+                </button>
+              </div>
+
+              {showDirections && safest?.directions && (
+                <ol className={`space-y-1 pl-3.5 border-l-2 border-[#0B6E7F]/40 text-[11px] ${nightMode ? "text-slate-300" : "text-slate-600"}`}>
+                  {safest.directions.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+
+            {/* Fastest Comparison Pill + Layer toggles */}
+            <div className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${subtleBg}`}>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-3 border-t-2 border-dashed border-[#D14334] shrink-0" />
+                <div className="truncate">
+                  <div className="text-[11px] font-semibold">Fastest Route</div>
+                  <div className={`text-[10px] font-mono ${muted}`}>
+                    {fastest ? `${fastest.safetyScore}% · ${fastest.hazardsEncountered} alert${fastest.hazardsEncountered === 1 ? "" : "s"}` : "—"}
+                  </div>
+                </div>
+              </div>
+              <div className="flex gap-1">
+                <button
+                  onClick={() => setShowSafest((v) => !v)}
+                  aria-pressed={showSafest}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                    showSafest
+                      ? "bg-[#0B6E7F] text-white"
+                      : nightMode
+                      ? "bg-slate-900 text-slate-400"
+                      : "bg-white text-slate-400"
+                  }`}
+                >
+                  Safe
+                </button>
+                <button
+                  onClick={() => setShowFastest((v) => !v)}
+                  aria-pressed={showFastest}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                    showFastest
+                      ? "bg-[#D14334] text-white"
+                      : nightMode
+                      ? "bg-slate-900 text-slate-400"
+                      : "bg-white text-slate-400"
+                  }`}
+                >
+                  Fast
+                </button>
+              </div>
+            </div>
+
+            {/* Time Decay Preview */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider flex items-center gap-1 ${muted}`}>
+                  <ClockIcon className="w-3 h-3" />
+                  Decay Preview
+                </span>
+                <span className="text-[11px] font-mono font-bold text-[#0B6E7F]">
+                  {formatOffsetLabel(offsetSec)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={10800}
+                step={900}
+                value={offsetSec}
+                onChange={(e) => setOffsetSec(Number(e.target.value))}
+                aria-label="Preview hazard decay forward in time"
+                className={`w-full fr-slider ${nightMode ? "bg-slate-700" : "bg-slate-200"}`}
+              />
+              <div className={`flex justify-between text-[10px] font-mono ${muted}`}>
+                {[
+                  { v: 0, l: "Now" },
+                  { v: 3600, l: "+1h" },
+                  { v: 5400, l: "+90m" },
+                  { v: 10800, l: "+3h" },
+                ].map((t) => (
+                  <button
+                    key={t.v}
+                    onClick={() => setOffsetSec(t.v)}
+                    className={`hover:text-[#0B6E7F] transition ${offsetSec === t.v ? "text-[#0B6E7F] font-bold" : ""}`}
+                  >
+                    {t.l}
+                  </button>
+                ))}
+              </div>
+              <DecayCurve hazards={hazards} offsetSec={offsetSec} nightMode={nightMode} />
+            </div>
+
+            {/* Geo-Radius Filter */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider flex items-center gap-1 ${muted}`}>
+                  <RadarIcon className="w-3 h-3 text-[#0B6E7F]" />
+                  Geo-Radius
+                </span>
+                <span className={`text-[10px] font-mono ${muted}`}>
+                  {radiusM ? `${radiusM}m from A` : "All"}
+                </span>
+              </div>
+              <div className={`grid grid-cols-4 gap-1 p-0.5 rounded-xl border ${subtleBg}`}>
+                {RADIUS_OPTIONS.map((opt) => (
+                  <button
+                    key={String(opt)}
+                    onClick={() => setRadiusM(opt)}
+                    className={`py-1 rounded-lg text-[10px] font-mono font-medium transition ${
+                      radiusM === opt
+                        ? nightMode
+                          ? "bg-[#0B6E7F] text-white shadow-sm"
+                          : "bg-white text-[#0B6E7F] shadow-sm font-bold"
+                        : muted
+                    }`}
+                  >
+                    {opt === null ? "All" : `${opt}m`}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-
-          {/* Subtle AWS stack footer */}
-          <button
-            onClick={() => setInspectorOpen(true)}
-            className="px-4 py-2.5 border-t border-[#D9D6CC] bg-[#F2F0EA] hover:bg-[#EAE7DF] text-[10px] font-mono text-[#52606D] flex items-center justify-between transition text-left"
-          >
-            <span>DynamoDB TTL · Lambda</span>
-            <span className="text-[#0F5E6B] font-semibold">Inspect →</span>
-          </button>
         </aside>
-      </main>
 
-      <AwsInspector
-        open={inspectorOpen}
-        onClose={() => setInspectorOpen(false)}
-        hazards={hazards}
-        traces={traces}
-        radiusM={radiusM}
-        originLatLon={gridToLatLon(PLACES[startIdx].coords[0], PLACES[startIdx].coords[1])}
-        apiUrl={API_URL}
-        storageMode={storageMode}
-      />
-    </div>
+        {/* FLOATING RIGHT FIELD REPORTS PANEL */}
+        <aside className="relative lg:fixed lg:top-[72px] lg:right-3 lg:bottom-3 lg:w-[316px] z-20 p-3 lg:p-0 flex flex-col">
+          <div className={`flex-1 rounded-2xl border backdrop-blur-xl flex flex-col overflow-hidden transition-colors ${glass}`}>
+            <div className={`p-3.5 border-b space-y-2.5 ${nightMode ? "border-slate-700/75" : "border-slate-200/80"}`}>
+              <div className="flex items-center justify-between">
+                <h2 className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${muted}`}>
+                  Field Reports
+                </h2>
+                <span className={`text-[10px] font-mono ${muted}`}>
+                  {activeHazards.length} live · {clearedHazards.length} cleared
+                </span>
+              </div>
+
+              <div className={`grid grid-cols-3 gap-1 p-0.5 rounded-xl border ${subtleBg}`}>
+                {(
+                  [
+                    { id: "active", label: "Active" },
+                    { id: "cleared", label: "Cleared" },
+                    { id: "all", label: "All" },
+                  ] as { id: FeedFilter; label: string }[]
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setFeedFilter(tab.id)}
+                    className={`py-1 rounded-lg text-[11px] font-semibold transition ${
+                      feedFilter === tab.id
+                        ? nightMode
+                          ? "bg-slate-900 text-white shadow-sm"
+                          : "bg-white text-slate-900 shadow-sm"
+                        : muted
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Hazard Type Quick Filter Chips */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                {TYPE_FILTERS.map((tf) => {
+                  const active = typeFilter === tf;
+                  return (
+                    <button
+                      key={tf}
+                      onClick={() => setTypeFilter(tf)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 border transition ${
+                        active
+                          ? "bg-[#0B6E7F] border-[#0B6E7F] text-white"
+                          : nightMode
+                          ? "bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      {tf === "all" ? "All types" : HAZARD_META[tf].shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[460px] lg:max-h-none">
+              {visibleHazards.length === 0 ? (
+                <div className={`p-6 text-center text-xs ${muted}`}>
+                  No matching reports. Click any intersection on the map to add one.
+                </div>
+              ) : (
+                visibleHazards.map((h) => {
+                  const meta = HAZARD_META[h.type];
+                  const pct = Math.round(h.confidence * 100);
+                  const isInactive = h.cleared || pct <= 5;
+                  return (
+                    <article
+                      key={h.id}
+                      onMouseEnter={() => setHoveredHazardId(h.id)}
+                      onMouseLeave={() => setHoveredHazardId(null)}
+                      className={`rounded-xl border p-3 transition ${
+                        isInactive
+                          ? nightMode
+                            ? "opacity-50 bg-slate-900/40 border-slate-800"
+                            : "opacity-55 bg-slate-50 border-slate-200/70"
+                          : nightMode
+                          ? "bg-slate-900/60 border-slate-700/80 hover:border-cyan-400/50"
+                          : "bg-white/95 border-slate-200/90 hover:border-[#0B6E7F]/45 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold text-white"
+                              style={{ backgroundColor: meta.color }}
+                            >
+                              <HazardGlyph type={h.type} className="w-2.5 h-2.5" />
+                              {meta.shortLabel}
+                            </span>
+                            <span className={`text-[10px] font-mono ${muted}`}>
+                              {formatAge(h.ageSeconds)}
+                            </span>
+                          </div>
+                          <p className="text-[12px] font-semibold leading-snug mt-1.5">
+                            {h.label}
+                          </p>
+                          <div className={`text-[10.5px] mt-0.5 truncate ${muted}`}>
+                            {h.place || getPlaceName(h.x, h.y)} · {h.confirmations} conf
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-sm font-bold">
+                            {h.cleared ? "0%" : `${pct}%`}
+                          </div>
+                          <div className={`text-[9px] font-mono ${muted}`}>
+                            {h.cleared ? "cleared" : `TTL ${formatDuration(h.ttlRemainingSec)}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={`mt-2 h-1 w-full rounded-full overflow-hidden ${nightMode ? "bg-slate-800" : "bg-slate-100"}`}>
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{ width: `${h.cleared ? 0 : pct}%`, backgroundColor: meta.color }}
+                        />
+                      </div>
+
+                      {!h.cleared && (
+                        <div className="flex gap-1.5 mt-2.5">
+                          <button
+                            onClick={() => handleAction(h, "confirm")}
+                            disabled={loading}
+                            className={`flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg border text-[10.5px] font-medium transition disabled:opacity-50 ${
+                              nightMode
+                                ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+                                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            <PlusIcon className="w-3 h-3" />
+                            Still there
+                          </button>
+                          <button
+                            onClick={() => handleAction(h, "clear")}
+                            disabled={loading}
+                            className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-[#0B6E7F]/12 hover:bg-[#0B6E7F] text-[#0B6E7F] hover:text-white border border-[#0B6E7F]/25 text-[10.5px] font-semibold transition disabled:opacity-50"
+                          >
+                            <CheckIcon className="w-3 h-3" />
+                            Cleared
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+
+            <button
+              onClick={() => setInspectorOpen(true)}
+              className={`px-3.5 py-2.5 border-t text-[10px] font-mono flex items-center justify-between transition ${
+                nightMode
+                  ? "border-slate-700/75 bg-slate-900/50 text-slate-400 hover:text-cyan-300"
+                  : "border-slate-200/80 bg-slate-50/90 text-slate-500 hover:text-[#0B6E7F]"
+              }`}
+            >
+              <span>DynamoDB TTL · Lambda</span>
+              <span className="font-semibold text-[#0B6E7F]">Inspect →</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* FLOATING BOTTOM-CENTER REPORT DRAWER OR WALK ASSISTANT */}
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-none">
+          {selectedCell && (
+            <div className="pointer-events-auto w-[min(92vw,440px)]">
+              <ReportDrawer
+                cell={selectedCell}
+                hazardType={hazardType}
+                onChangeType={setHazardType}
+                label={hazardLabel}
+                onChangeLabel={setHazardLabel}
+                onSubmit={reportHazard}
+                onClose={() => setSelectedCell(null)}
+                loading={loading}
+                nightMode={nightMode}
+              />
+            </div>
+          )}
+
+          {!selectedCell && (
+            <div className="pointer-events-auto">
+              <WalkAssistantDock
+                open={assistantOpen}
+                onToggle={() => setAssistantOpen((v) => !v)}
+                question={question}
+                onChangeQuestion={setQuestion}
+                onAsk={askAssistant}
+                asking={asking}
+                reply={assistantReply}
+                nightMode={nightMode}
+              />
+            </div>
+          )}
+        </div>
+
+        <AwsInspector
+          open={inspectorOpen}
+          onClose={() => setInspectorOpen(false)}
+          hazards={hazards}
+          traces={traces}
+          radiusM={radiusM}
+          originLatLon={gridToLatLon(PLACES[startIdx].coords[0], PLACES[startIdx].coords[1])}
+          apiUrl={API_URL}
+          storageMode={storageMode}
+        />
+      </div>
     </ErrorBoundary>
   );
 }
