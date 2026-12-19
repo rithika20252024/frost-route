@@ -84,6 +84,9 @@ export default function Home() {
   const [hazardType, setHazardType] = useState<HazardType>("black_ice");
   const [hazardLabel, setHazardLabel] = useState("");
   const [loading, setLoading] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [assistantReply, setAssistantReply] = useState<{ answer: string; poweredBy: string } | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const fetchAll = useCallback(async () => {
     try {
@@ -141,6 +144,27 @@ export default function Home() {
       await fetchAll();
     } finally {
       setLoading(false);
+    }
+  };
+
+  const askAssistant = async (qOverride?: string) => {
+    const q = (qOverride ?? question).trim();
+    if (!q) return;
+    setAsking(true);
+    try {
+      const res = await fetch(`${API_URL}/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: q,
+          start: PLACES[startIdx].coords,
+          end: PLACES[endIdx].coords,
+        }),
+      });
+      const data = await res.json();
+      setAssistantReply(data);
+    } finally {
+      setAsking(false);
     }
   };
 
@@ -255,6 +279,62 @@ export default function Home() {
             </p>
           </div>
         </div>
+
+        {/* Ask Winter Walk Assistant (Strands Agents) */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-slate-900">Ask Winter Walk Assistant</h2>
+              <p className="text-xs text-slate-500">
+                Ask in plain English — powered by Strands Agents
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Is it safe with a stroller?",
+                "Where is the black ice?",
+              ].map((sample) => (
+                <button
+                  key={sample}
+                  onClick={() => {
+                    setQuestion(sample);
+                    askAssistant(sample);
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 transition"
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && askAssistant()}
+              placeholder="e.g. Is it safe to walk to Central Station right now?"
+              className="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+            <button
+              onClick={() => askAssistant()}
+              disabled={asking}
+              className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-50"
+            >
+              {asking ? "Checking..." : "Ask"}
+            </button>
+          </div>
+
+          {assistantReply && (
+            <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sm text-slate-800">
+              <p>{assistantReply.answer}</p>
+              <div className="text-[11px] text-sky-700 font-medium mt-1">
+                {assistantReply.poweredBy}
+              </div>
+            </div>
+          )}
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Interactive Neighborhood Map */}

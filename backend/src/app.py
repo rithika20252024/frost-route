@@ -11,6 +11,8 @@ try:
 except ImportError:
     boto3 = None
 
+from agent import ask_walk_assistant
+
 LOCAL_MODE = os.environ.get("LOCAL_MODE", "0") == "1"
 TABLE_NAME = os.environ.get("HAZARDS_TABLE", "FrostRouteHazards")
 
@@ -273,5 +275,24 @@ def lambda_handler(event, context=None):
                 },
             },
         )
+
+    if method == "POST" and path == "/ask":
+        question = body.get("question", "").strip()
+        if not question:
+            return _response(400, {"error": "Question is required"})
+        start = tuple(body.get("start", [0, 0]))
+        end = tuple(body.get("end", [4, 4]))
+        hazards = _list_hazards()
+        _, _, fastest_hits = _dijkstra(start, end, hazards, avoid_hazards=False)
+        _, _, safe_hits = _dijkstra(start, end, hazards, avoid_hazards=True)
+        fastest_info = {
+            "hazardsEncountered": len(fastest_hits),
+            "safetyScore": max(10, int(100 - sum(h["confidence"] * 30 for h in fastest_hits))),
+        }
+        safest_info = {
+            "hazardsEncountered": len(safe_hits),
+            "safetyScore": max(10, int(100 - sum(h["confidence"] * 30 for h in safe_hits))),
+        }
+        return _response(200, ask_walk_assistant(question, hazards, safest_info, fastest_info))
 
     return _response(404, {"error": "Not found"})
